@@ -39,6 +39,7 @@ const els = {
   ductModelSel: document.getElementById('quick-duct-model'),
   ductOrientSel: document.getElementById('quick-duct-orient'),
   ductLenInp: document.getElementById('quick-duct-len'),
+  routeDuctsBtn: document.getElementById('btn-route-ducts'),
   plastronToggleBtn: document.getElementById('btn-plastron-toggle'),
   fitBtn: document.getElementById('btn-fit'),
   zoomLabel: document.getElementById('zoom-label'),
@@ -158,6 +159,16 @@ function renderApp() {
       els.ductLenInp.value = String(ui.ductDefaults?.lengthMm || 350);
     }
     els.plastronToggleBtn.classList.toggle('active', ui.layers.plastron);
+    const ducts = project.cableDucts || [];
+    const hasActiveDucts = project.enclosure.showPerforatedDucts !== false && ducts.length > 0;
+    els.routeDuctsBtn.style.display = (isShmp || ducts.length > 0) ? '' : 'none';
+    const isDuctRouteActive = Boolean(project.enclosure.routeWiresInDucts) && hasActiveDucts;
+    els.routeDuctsBtn.classList.toggle('active', isDuctRouteActive);
+    els.routeDuctsBtn.title = !hasActiveDucts
+      ? 'Сначала установите перфорированный кабель-канал (короб)'
+      : (isDuctRouteActive
+        ? 'Автоукладка в короба включена (нажмите для отключения или пересчёта)'
+        : 'Автоматически уложить провода в установленные перфорированные кабель-каналы');
     els.zoomLabel.textContent = Math.round(ui.zoom * 100) + '%';
 
     panels.renderLeft();
@@ -368,6 +379,12 @@ els.ductLenInp.addEventListener('keydown', (e) => {
   if (e.key === 'Enter') {
     e.preventDefault();
     els.ductLenInp.blur();
+  }
+});
+els.routeDuctsBtn.addEventListener('click', () => {
+  const res = store.autoRouteWiresInDucts({ toggle: true });
+  if (!res.ok) {
+    alert('На схеме нет перфорированных кабель-каналов. Добавьте короб инструментом «+ Перфокороб» или кнопкой «Авторамка коробов».');
   }
 });
 els.plastronToggleBtn.addEventListener('click', () => {

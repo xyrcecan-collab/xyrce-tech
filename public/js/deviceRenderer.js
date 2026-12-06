@@ -225,24 +225,35 @@ export function renderEnclosureSVG(project, ui) {
     const ry = layout.railY(r);
     const dinCenterY = ry + DEVICE_H_PX / 2;
     const dinTopY = dinCenterY - 35; // 35mm DIN rail = 70px
+    const isSel = ui.selectedStdRow === r;
 
-    // Row badge
+    parts.push(`<g class="std-rail-group ${isSel ? 'is-selected' : ''}" data-std-row="${r}">`);
+
+    // Invisible hit area for grabbing bare DIN rail
     parts.push(`
-      <text x="${layout.railX - 10}" y="${dinCenterY + 4}" text-anchor="end"
-        font-size="11" font-weight="700" fill="${isDark ? '#64748b' : '#475569'}">R${r + 1}</text>
+      <rect x="${layout.railX - 14}" y="${dinTopY - 4}" width="${layout.railWidthPx + 28}" height="78" rx="3" fill="transparent"/>
+    `);
+
+    // Interactive row badge on the left edge (always clickable even when rail is 100% full)
+    parts.push(`
+      <rect x="${layout.railX - 36}" y="${dinCenterY - 10}" width="30" height="20" rx="4"
+        fill="${isSel ? '#3b82f6' : (isDark ? '#0f172a' : '#1e293b')}"
+        stroke="${isSel ? '#93c5fd' : '#64748b'}" stroke-width="1"/>
+      <text x="${layout.railX - 21}" y="${dinCenterY + 3.5}" text-anchor="middle"
+        font-size="9" font-weight="800" fill="#f8fafc" pointer-events="none">R${r + 1}↕</text>
     `);
 
     // Metallic DIN-35 rail extending 12px past both ends
     parts.push(`
       <rect x="${layout.railX - 12}" y="${dinTopY}" width="${layout.railWidthPx + 24}" height="70" rx="2"
-        fill="url(#din-rail-grad)" stroke="#64748b" stroke-width="1"/>
+        fill="url(#din-rail-grad)" stroke="${isSel ? '#3b82f6' : '#64748b'}" stroke-width="${isSel ? 1.8 : 1}"/>
       <rect x="${layout.railX - 12}" y="${dinTopY + 12}" width="${layout.railWidthPx + 24}" height="46"
         fill="#cbd5e1" stroke="#94a3b8" stroke-width="0.7"/>
     `);
 
     // DIN mounting perforation slots
     for (let sx = layout.railX + 10; sx < layout.railX + layout.railWidthPx - 10; sx += 35) {
-      parts.push(`<rect x="${sx}" y="${dinCenterY - 4}" width="16" height="8" rx="4" fill="#64748b" opacity="0.55"/>`);
+      parts.push(`<rect x="${sx}" y="${dinCenterY - 4}" width="16" height="8" rx="4" fill="#64748b" opacity="0.55" pointer-events="none"/>`);
     }
 
     // Module grid & slot numbers
@@ -251,21 +262,30 @@ export function renderEnclosureSVG(project, ui) {
         const gx = layout.railX + m * MODULE_PX;
         parts.push(`
           <line x1="${gx}" y1="${ry - 6}" x2="${gx}" y2="${ry + DEVICE_H_PX + 6}"
-            stroke="${isDark ? '#263244' : '#cbd5e1'}" stroke-width="0.8" stroke-dasharray="3 3"/>
+            stroke="${isDark ? '#263244' : '#cbd5e1'}" stroke-width="0.8" stroke-dasharray="3 3" pointer-events="none"/>
         `);
         if (m < layout.modulesPerRow) {
           parts.push(`
             <text x="${gx + MODULE_PX / 2}" y="${ry - 10}" text-anchor="middle"
-              font-size="9" fill="${isDark ? '#475569' : '#64748b'}">${m + 1}</text>
+              font-size="9" fill="${isDark ? '#475569' : '#64748b'}" pointer-events="none">${m + 1}</text>
           `);
         }
       }
       // Subtle rail footprint outline
       parts.push(`
         <rect x="${layout.railX}" y="${ry}" width="${layout.railWidthPx}" height="${DEVICE_H_PX}"
-          fill="none" stroke="${isDark ? '#233042' : '#cbd5e1'}" stroke-width="0.8"/>
+          fill="none" stroke="${isDark ? '#233042' : '#cbd5e1'}" stroke-width="0.8" pointer-events="none"/>
       `);
     }
+
+    if (isSel) {
+      parts.push(`
+        <rect x="${layout.railX - 3}" y="${ry - 3}" width="${layout.railWidthPx + 6}" height="${DEVICE_H_PX + 6}" rx="4"
+          fill="none" stroke="#3b82f6" stroke-width="2" stroke-dasharray="5 3" pointer-events="none"/>
+      `);
+    }
+
+    parts.push('</g>');
   }
 
   parts.push(renderCustomRailsSVG(project, ui));
@@ -645,20 +665,64 @@ function renderPoleFace(x, y, w, h, device) {
       <text x="${x + w / 2}" y="${faceTop + faceH - 8}" text-anchor="middle" font-size="7.5" font-weight="700" fill="#94a3b8">${escXml(device.rating || '')}</text>
     `);
   } else if (vt === 'vfd') {
-    const faceTop = y + 38;
-    const faceH = Math.max(100, h - 76);
+    const finStart = x + 6;
+    const finEnd = x + w - 6;
+    out.push(`<rect x="${x + 3}" y="${y + 3}" width="${w - 6}" height="18" rx="2" fill="#475569" stroke="#1e293b" stroke-width="0.9"/>`);
+    for (let fx = finStart + 4; fx < finEnd - 2; fx += 9) {
+      out.push(`<line x1="${fx}" y1="${y + 5}" x2="${fx}" y2="${y + 19}" stroke="#94a3b8" stroke-width="1.4"/>`);
+    }
+
+    const botTerminals = (device.terminals || []).filter(t => t.side === 'bottom');
+    const maxTermYOff = botTerminals.reduce((m, t) => Math.max(m, Number(t.yOffsetPx) || 9), 9);
+    const termBayH = maxTermYOff + 20;
+    const faceTop = y + 23;
+    const faceH = Math.max(85, h - 23 - termBayH - 18);
+    const dimText = device.widthMm
+      ? `${device.widthMm}×${device.heightMm}${device.depthMm ? `×${device.depthMm}` : ''} мм`
+      : '';
+
     out.push(`
       <rect x="${x + 3}" y="${faceTop}" width="${w - 6}" height="${faceH}" rx="3" fill="#1e293b" stroke="#0284c7" stroke-width="1.3"/>
-      <rect x="${x + 8}" y="${faceTop + 6}" width="${w - 16}" height="18" rx="2" fill="#0284c7"/>
-      <text x="${x + 12}" y="${faceTop + 18}" font-size="8.5" font-weight="800" fill="#ffffff">${escXml(device.brand)} ПЧ</text>
-      <rect x="${x + 14}" y="${faceTop + 30}" width="${w - 28}" height="32" rx="3" fill="#090d14" stroke="#334155"/>
-      <text x="${x + w / 2}" y="${faceTop + 51}" text-anchor="middle" font-family="monospace" font-size="14" font-weight="800" fill="#ef4444">50.0 Hz</text>
-      <circle cx="${x + 26}" cy="${faceTop + 82}" r="9" fill="#334155" stroke="#94a3b8"/>
-      <line x1="${x + 26}" y1="${faceTop + 82}" x2="${x + 31}" y2="${faceTop + 76}" stroke="#38bdf8" stroke-width="1.8"/>
-      <rect x="${x + w - 58}" y="${faceTop + 74}" width="20" height="16" rx="2" fill="#16a34a"/>
-      <rect x="${x + w - 34}" y="${faceTop + 74}" width="20" height="16" rx="2" fill="#dc2626"/>
-      <text x="${x + w / 2}" y="${faceTop + faceH - 8}" text-anchor="middle" font-size="7.5" font-weight="700" fill="#94a3b8">${escXml(device.rating || '')}</text>
+      <rect x="${x + 8}" y="${faceTop + 18}" width="${w - 16}" height="18" rx="2" fill="#0284c7"/>
+      <text x="${x + 12}" y="${faceTop + 30}" font-size="8.2" font-weight="800" fill="#ffffff">${escXml(device.brand)} ${escXml(device.shortLabel)}</text>
+      <rect x="${x + 14}" y="${faceTop + 42}" width="${w - 28}" height="32" rx="3" fill="#090d14" stroke="#334155"/>
+      <text x="${x + w / 2}" y="${faceTop + 63}" text-anchor="middle" font-family="monospace" font-size="14" font-weight="800" fill="#ef4444">50.0 Hz</text>
+      <circle cx="${x + 26}" cy="${faceTop + 92}" r="9" fill="#334155" stroke="#94a3b8"/>
+      <line x1="${x + 26}" y1="${faceTop + 92}" x2="${x + 31}" y2="${faceTop + 86}" stroke="#38bdf8" stroke-width="1.8"/>
+      <rect x="${x + w - 58}" y="${faceTop + 84}" width="20" height="16" rx="2" fill="#16a34a"/>
+      <text x="${x + w - 48}" y="${faceTop + 94.5}" text-anchor="middle" font-size="6.2" font-weight="800" fill="#ffffff">RUN</text>
+      <rect x="${x + w - 34}" y="${faceTop + 84}" width="20" height="16" rx="2" fill="#dc2626"/>
+      <text x="${x + w - 24}" y="${faceTop + 94.5}" text-anchor="middle" font-size="6" font-weight="800" fill="#ffffff">STOP</text>
     `);
+
+    const louverStart = faceTop + 112;
+    const louverEnd = faceTop + faceH - 26;
+    for (let ly = louverStart; ly <= louverEnd; ly += 10) {
+      out.push(`<line x1="${x + 14}" y1="${ly}" x2="${x + w - 14}" y2="${ly}" stroke="#334155" stroke-width="2" stroke-linecap="round"/>`);
+    }
+
+    out.push(`
+      <text x="${x + w / 2}" y="${faceTop + faceH - 14}" text-anchor="middle" font-size="7.5" font-weight="700" fill="#cbd5e1">${escXml(device.rating || '')}</text>
+      ${dimText ? `<text x="${x + w / 2}" y="${faceTop + faceH - 4}" text-anchor="middle" font-size="6.8" font-weight="600" fill="#94a3b8">${escXml(dimText)}</text>` : ''}
+    `);
+
+    // Bottom 1/2/3-row terminal bay (inputs, outputs, and power at the bottom)
+    const bayY = y + h - termBayH;
+    out.push(`<rect x="${x + 3}" y="${bayY}" width="${w - 6}" height="${termBayH - 2}" rx="2.5" fill="#e2e8f0" stroke="#64748b" stroke-width="1"/>`);
+    if (maxTermYOff >= 50) {
+      out.push(`
+        <rect x="${x + 4}" y="${bayY + 1}" width="${w - 8}" height="${Math.max(8, (y + h - 49) - bayY)}" rx="1.5" fill="#dbeafe" opacity="0.55" pointer-events="none"/>
+        <rect x="${x + 4}" y="${y + h - 49}" width="${w - 8}" height="24" fill="#fef3c7" opacity="0.55" pointer-events="none"/>
+        <line x1="${x + 5}" y1="${y + h - 49}" x2="${x + w - 5}" y2="${y + h - 49}" stroke="#94a3b8" stroke-width="0.9" stroke-dasharray="3 2"/>
+        <line x1="${x + 5}" y1="${y + h - 24}" x2="${x + w - 5}" y2="${y + h - 24}" stroke="#94a3b8" stroke-width="0.9" stroke-dasharray="3 2"/>
+        <line x1="${x + w * 0.56}" y1="${y + h - 24}" x2="${x + w * 0.56}" y2="${y + h - 2}" stroke="#cbd5e1" stroke-width="0.8"/>
+      `);
+    } else if (maxTermYOff >= 30) {
+      out.push(`
+        <line x1="${x + 5}" y1="${y + h - 25}" x2="${x + w - 5}" y2="${y + h - 25}" stroke="#94a3b8" stroke-width="0.9" stroke-dasharray="3 2"/>
+        <line x1="${x + w * 0.56}" y1="${y + h - 25}" x2="${x + w * 0.56}" y2="${y + h - 2}" stroke="#cbd5e1" stroke-width="0.8"/>
+      `);
+    }
   } else if (vt === 'dist_block') {
     const faceTop = y + 38;
     const faceH = Math.max(50, h - 76);
@@ -700,6 +764,38 @@ function renderPoleFace(x, y, w, h, device) {
     } else {
       out.push(`<text x="${x + w / 2}" y="${winY + 70}" text-anchor="middle" font-size="7.5" fill="#cbd5e1">${escXml(device.rating || '')}</text>`);
     }
+  } else if (vt === 'pr_screen') {
+    const isColor = /205|225/.test(String(device.model || device.shortLabel || ''));
+    const isPanel = device.mountZone === 'plate';
+    const boxY = isPanel ? (y + 26) : (y + (h - DIN_WINDOW_H_PX) / 2);
+    const boxH = isPanel ? Math.max(94, h - 54) : DIN_WINDOW_H_PX;
+    const scrBg = isColor ? '#0b2545' : '#84cc16';
+    const scrFg = isColor ? '#38bdf8' : '#1a2e05';
+    const scrSub = isColor ? '#e2e8f0' : '#365314';
+    const scrW = Math.max(76, w - 70);
+    const scrH = isPanel ? Math.max(46, boxH - 46) : 44;
+    const scrY = boxY + 24;
+    const padX = x + w - 56;
+    out.push(`
+      <rect x="${x + 2}" y="${boxY}" width="${w - 4}" height="${boxH}" rx="3" fill="#1e293b" stroke="#0f172a" stroke-width="1.2"/>
+      <rect x="${x + 6}" y="${boxY + 5}" width="${w - 12}" height="15" rx="2" fill="#0ea5e9"/>
+      <text x="${x + 10}" y="${boxY + 15.5}" font-size="8" font-weight="800" fill="#ffffff">${escXml(device.brand)} • ${escXml(device.shortLabel)}</text>
+      <rect x="${x + 8}" y="${scrY}" width="${scrW}" height="${scrH}" rx="2.5" fill="${scrBg}" stroke="#334155" stroke-width="1.1"/>
+      <text x="${x + 12}" y="${scrY + 14}" font-family="monospace" font-size="8.5" font-weight="800" fill="${scrFg}">${isColor ? 'RUN • 24.5°C' : 'OWEN PR200'}</text>
+      <text x="${x + 12}" y="${scrY + 27}" font-family="monospace" font-size="7.5" font-weight="700" fill="${scrSub}">${isColor ? 'ETH:OK  U=24V' : 'I1..I8   Q1..Q8'}</text>
+      ${isColor && scrH >= 52 ? `<text x="${x + 12}" y="${scrY + 41}" font-family="monospace" font-size="7" font-weight="700" fill="#86efac">P=1.4bar  AUTO</text>` : ''}
+      <rect x="${padX}" y="${scrY}" width="21" height="16" rx="2" fill="#334155" stroke="#64748b"/>
+      <text x="${padX + 10.5}" y="${scrY + 10.5}" text-anchor="middle" font-size="6" font-weight="800" fill="#e2e8f0">ESC</text>
+      <rect x="${padX + 24}" y="${scrY}" width="21" height="16" rx="2" fill="#0284c7" stroke="#38bdf8"/>
+      <text x="${padX + 34.5}" y="${scrY + 10.5}" text-anchor="middle" font-size="6.5" font-weight="800" fill="#ffffff">OK</text>
+      <rect x="${padX}" y="${scrY + 20}" width="21" height="16" rx="2" fill="#334155" stroke="#64748b"/>
+      <text x="${padX + 10.5}" y="${scrY + 30.5}" text-anchor="middle" font-size="8" font-weight="800" fill="#e2e8f0">▲</text>
+      <rect x="${padX + 24}" y="${scrY + 20}" width="21" height="16" rx="2" fill="#334155" stroke="#64748b"/>
+      <text x="${padX + 34.5}" y="${scrY + 30.5}" text-anchor="middle" font-size="8" font-weight="800" fill="#e2e8f0">▼</text>
+      <circle cx="${x + 13}" cy="${boxY + boxH - 10}" r="2.8" fill="#22c55e"/>
+      <circle cx="${x + 23}" cy="${boxY + boxH - 10}" r="2.8" fill="#f59e0b"/>
+      <text x="${x + 31}" y="${boxY + boxH - 7.5}" font-size="6.8" font-weight="700" fill="#94a3b8">${escXml(device.rating || '')}</text>
+    `);
   } else if (vt === 'meter') {
     const winY = y + (h - DIN_WINDOW_H_PX) / 2;
     out.push(`
@@ -826,10 +922,10 @@ export function renderDeviceSVG(project, device, isSelected, ui) {
 
   parts.push(renderPoleFace(x, y, w, h, device));
 
-  // Compute minimum horizontal spacing per side so terminal labels stay legible
-  const getMinSpacing = (side) => {
+  // Compute minimum horizontal spacing per side & row so terminal labels stay legible
+  const getMinSpacing = (side, yOff = 7) => {
     const xs = (device.terminals || [])
-      .filter(t => t.side === side)
+      .filter(t => t.side === side && Math.abs((Number(t.yOffsetPx) || 7) - yOff) < 6)
       .map(t => w * t.offsetRatio)
       .sort((a, b) => a - b);
     let minSp = w;
@@ -838,8 +934,6 @@ export function renderDeviceSVG(project, device, isSelected, ui) {
     }
     return minSp;
   };
-  const topSpacing = getMinSpacing('top');
-  const botSpacing = getMinSpacing('bottom');
 
   // Terminal screw holes, contact markings, and interactive pins
   const isNarrow = w < 18;
@@ -859,10 +953,10 @@ export function renderDeviceSVG(project, device, isSelected, ui) {
 
     // Contact marking right beside screw pocket (e.g. L, N, PE, 1..8, A1, A2)
     if (!isSlim && (ui.layers.labels || ui.layers.terminals || ui.tool === 'wire')) {
-      const spacing = t.side === 'top' ? topSpacing : botSpacing;
+      const spacing = getMinSpacing(t.side, yOff);
       const shortLbl = getShortTerminalText(t, spacing);
       const col = getTerminalLabelColor(t);
-      const lblY = t.side === 'top' ? (y + 20.5) : (y + h - 15);
+      const lblY = t.side === 'top' ? (ty + 13.5) : (ty - 8);
       const fSize = spacing < 18 ? 6.2 : 7;
       const lblUpper = shortLbl.toUpperCase();
       const highlightPill = lblUpper === 'A1' || lblUpper === 'A2' || t.poleType === 'PE' || t.poleType === 'N' || device.visualType === 'din_socket';
@@ -904,9 +998,13 @@ export function renderDeviceSVG(project, device, isSelected, ui) {
       const shortTxt = device.label.length > Math.floor(w / 5.5)
         ? device.label.slice(0, Math.max(4, Math.floor(w / 5.5) - 1)) + '…'
         : device.label;
+      const vfdBotMax = device.visualType === 'vfd'
+        ? (device.terminals || []).filter(t => t.side === 'bottom').reduce((m, t) => Math.max(m, Number(t.yOffsetPx) || 9), 9)
+        : 0;
+      const bannerY = device.visualType === 'vfd' ? (y + h - (vfdBotMax + 20) - 15) : (y + h - 36);
       parts.push(`
-        <rect x="${x + 2}" y="${y + h - 36}" width="${w - 4}" height="12" rx="2" fill="#1e293b" opacity="0.85"/>
-        <text x="${x + w / 2}" y="${y + h - 27}" text-anchor="middle" font-size="7.5" font-weight="600" fill="#e2e8f0">${escXml(shortTxt)}</text>
+        <rect x="${x + 2}" y="${bannerY}" width="${w - 4}" height="12" rx="2" fill="#1e293b" opacity="0.85"/>
+        <text x="${x + w / 2}" y="${bannerY + 9}" text-anchor="middle" font-size="7.5" font-weight="600" fill="#e2e8f0">${escXml(shortTxt)}</text>
       `);
     }
   } else if (ui.layers.labels && isSlim && w >= 9) {

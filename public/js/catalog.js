@@ -39,6 +39,8 @@ export const WIRE_GRADES = [
 
 export const DEFAULT_RATES = {
   moduleInstall: 450,
+  vfdInstall: 2500,
+  vfdSetup: 3000,
   wireEnd: 120,
   panelPrep: 3500,
   markupPct: 0
@@ -153,6 +155,167 @@ function makeCross4x7Terminals() {
     arr.push({ id: `b${i + 1}`, label: `${botPoles[i]}-${i + 1}`, side: 'bottom', offsetRatio: ratio, poleType: botPoles[i] });
   }
   return arr;
+}
+
+export const DEFAULT_VFD_IO = {
+  diCount: 2,
+  hasCom: true,
+  has24v: false,
+  aiCount: 1,
+  hasRs485: true,
+  doCount: 1,
+  aoCount: 1,
+  relayCount: 1
+};
+
+function spreadVfdRow(items, yOffsetPx) {
+  const n = items.length;
+  if (n === 0) return [];
+  const pad = n > 7 ? 0.07 : 0.09;
+  const span = 1 - pad * 2;
+  return items.map((item, idx) => ({
+    ...item,
+    side: 'bottom',
+    yOffsetPx,
+    offsetRatio: n === 1 ? 0.5 : Number((pad + (idx / (n - 1)) * span).toFixed(4))
+  }));
+}
+
+export function buildVfdTerminals({ is1P = false, includeBrake = true, ioConfig = DEFAULT_VFD_IO } = {}) {
+  const cfg = { ...DEFAULT_VFD_IO, ...(ioConfig || {}) };
+  const diCount = Math.max(0, Math.min(6, Math.round(Number(cfg.diCount) || 0)));
+  const aiCount = Math.max(0, Math.min(2, Math.round(Number(cfg.aiCount) || 0)));
+  const doCount = Math.max(0, Math.min(2, Math.round(Number(cfg.doCount) || 0)));
+  const aoCount = Math.max(0, Math.min(2, Math.round(Number(cfg.aoCount) || 0)));
+  const relayCount = Math.max(0, Math.min(2, Math.round(Number(cfg.relayCount) || 0)));
+
+  const powerRaw = is1P
+    ? [
+        { id: 'pe', label: 'PE',  poleType: 'PE' },
+        { id: 'r',  label: 'R/L', poleType: 'L' },
+        { id: 't',  label: 'T/N', poleType: 'N' },
+        { id: 'u',  label: 'U',   poleType: 'L1' },
+        { id: 'v',  label: 'V',   poleType: 'L2' },
+        { id: 'w',  label: 'W',   poleType: 'L3' }
+      ]
+    : (includeBrake
+        ? [
+            { id: 'pe',   label: 'PE', poleType: 'PE' },
+            { id: 'r',    label: 'R',  poleType: 'L1' },
+            { id: 's',    label: 'S',  poleType: 'L2' },
+            { id: 't',    label: 'T',  poleType: 'L3' },
+            { id: 'dc_p', label: '+',  poleType: 'DC+' },
+            { id: 'pb',   label: 'B',  poleType: 'DC+' },
+            { id: 'u',    label: 'U',  poleType: 'L1' },
+            { id: 'v',    label: 'V',  poleType: 'L2' },
+            { id: 'w',    label: 'W',  poleType: 'L3' }
+          ]
+        : [
+            { id: 'pe', label: 'PE', poleType: 'PE' },
+            { id: 'r',  label: 'R',  poleType: 'L1' },
+            { id: 's',  label: 'S',  poleType: 'L2' },
+            { id: 't',  label: 'T',  poleType: 'L3' },
+            { id: 'u',  label: 'U',  poleType: 'L1' },
+            { id: 'v',  label: 'V',  poleType: 'L2' },
+            { id: 'w',  label: 'W',  poleType: 'L3' }
+          ]);
+
+  const inputsRaw = [];
+  for (let i = 1; i <= diCount; i++) {
+    inputsRaw.push({ id: `di${i}`, label: `X${i}`, poleType: 'SIG' });
+  }
+  if (cfg.hasCom) inputsRaw.push({ id: 'com', label: 'COM', poleType: 'DC0' });
+  if (cfg.has24v) inputsRaw.push({ id: 'v24', label: '+24V', poleType: 'DC+' });
+  for (let i = 1; i <= aiCount; i++) {
+    inputsRaw.push({ id: `ai${i}`, label: `AI${i}`, poleType: 'SIG' });
+  }
+  if (cfg.hasRs485) {
+    inputsRaw.push({ id: 'rs', label: '485+', poleType: 'RS485' });
+    inputsRaw.push({ id: 'rs_b', label: '485-', poleType: 'RS485' });
+  }
+
+  const outputsRaw = [];
+  for (let i = 1; i <= doCount; i++) {
+    outputsRaw.push({ id: `do${i}`, label: `Y${i}`, poleType: 'SIG' });
+  }
+  for (let i = 1; i <= aoCount; i++) {
+    outputsRaw.push({ id: `ao${i}`, label: `AO${i}`, poleType: 'SIG' });
+  }
+  if (relayCount >= 1) {
+    outputsRaw.push({ id: 'ta', label: 'TA', poleType: 'SIG' });
+    outputsRaw.push({ id: 'tb', label: 'TB', poleType: 'SIG' });
+    outputsRaw.push({ id: 'tc', label: 'TC', poleType: 'SIG' });
+  }
+  if (relayCount >= 2) {
+    outputsRaw.push({ id: 'ra', label: 'RA', poleType: 'SIG' });
+    outputsRaw.push({ id: 'rc', label: 'RC', poleType: 'SIG' });
+  }
+
+  const hasIn = inputsRaw.length > 0;
+  const hasOut = outputsRaw.length > 0;
+  const inY = (hasIn && hasOut) ? 58 : 36;
+  const outY = (hasIn && hasOut) ? 34 : 36;
+
+  return [
+    ...spreadVfdRow(inputsRaw, inY),
+    ...spreadVfdRow(outputsRaw, outY),
+    ...spreadVfdRow(powerRaw, 9)
+  ];
+}
+
+function makeVfdTerminals3P({ includeBrake = true } = {}) {
+  return buildVfdTerminals({ is1P: false, includeBrake, ioConfig: DEFAULT_VFD_IO });
+}
+
+function makeVfdTerminals1P() {
+  return buildVfdTerminals({ is1P: true, includeBrake: false, ioConfig: DEFAULT_VFD_IO });
+}
+
+function makePrTerminals({ is230V = false, di = 4, ai = 0, doCount = 4, ao = 0, rs485 = true, eth = false } = {}) {
+  const spreadSide = (list, side) => {
+    const n = list.length;
+    if (n === 0) return [];
+    const pad = n > 7 ? 0.07 : 0.09;
+    const span = 1 - pad * 2;
+    return list.map((item, idx) => ({
+      ...item,
+      side,
+      offsetRatio: n === 1 ? 0.5 : Number((pad + (idx / (n - 1)) * span).toFixed(4))
+    }));
+  };
+
+  const topRaw = is230V
+    ? [{ id: 'in_l', label: 'L', poleType: 'L' }, { id: 'in_n', label: 'N', poleType: 'N' }]
+    : [{ id: 'dc_p', label: '+24V', poleType: 'DC+' }, { id: 'dc_m', label: '0V', poleType: 'DC-' }];
+  for (let i = 1; i <= di; i++) {
+    topRaw.push({ id: `di${i}`, label: `I${i}`, poleType: 'SIG' });
+  }
+  for (let i = 1; i <= ai; i++) {
+    topRaw.push({ id: `ai${i}`, label: `AI${i}`, poleType: 'SIG' });
+  }
+  if (di > 0 || ai > 0) {
+    topRaw.push({ id: 'com', label: 'COM', poleType: is230V ? 'N' : 'DC0' });
+  }
+
+  const botRaw = [];
+  for (let i = 1; i <= doCount; i++) {
+    botRaw.push({ id: `do${i}`, label: `Q${i}`, poleType: 'SIG' });
+  }
+  for (let i = 1; i <= ao; i++) {
+    botRaw.push({ id: `ao${i}`, label: `AO${i}`, poleType: 'SIG' });
+  }
+  if (rs485) {
+    botRaw.push({ id: 'rs1', label: '485+', poleType: 'RS485' });
+    botRaw.push({ id: 'rs2', label: '485-', poleType: 'RS485' });
+  }
+  if (eth) {
+    botRaw.push({ id: 'eth', label: 'ETH', poleType: 'SIG' });
+  }
+
+  return [
+    ...spreadSide(topRaw, 'top'),
+    ...spreadSide(botRaw, 'bottom')
+  ];
 }
 
 const TERM_DIM_BY_SECTION = {
@@ -1074,6 +1237,294 @@ export const CATALOG = [
       { id: 'do2',  label: 'DO2',  side: 'top',    offsetRatio: 0.55, poleType: 'SIG' },
       { id: 'di1',  label: 'DI1',  side: 'top',    offsetRatio: 0.82, poleType: 'SIG' }
     ]
+  },
+  {
+    id: 'owen-pr100-24',
+    category: 'smart',
+    brand: 'ОВЕН',
+    model: 'ПР100-24.0804.01',
+    article: 'PR100-24.0804.01',
+    name: 'Программируемое реле ОВЕН ПР100 =24В (8DI/4AI, 4DO)',
+    shortLabel: 'ОВЕН ПР100',
+    modules: 5,
+    heightMm: 90,
+    depthMm: 58,
+    visualType: 'plc',
+    defaultDesignationPrefix: 'PR',
+    rating: '24V 8DI/4AI 4DO(Р)',
+    ratedAmps: null,
+    poles: 2,
+    price: 9200,
+    terminals: makePrTerminals({ is230V: false, di: 3, ai: 2, doCount: 4, ao: 0, rs485: true })
+  },
+  {
+    id: 'owen-pr100-230',
+    category: 'smart',
+    brand: 'ОВЕН',
+    model: 'ПР100-230.0804.01',
+    article: 'PR100-230.0804.01',
+    name: 'Программируемое реле ОВЕН ПР100 ~230В (8DI, 4DO)',
+    shortLabel: 'ОВЕН ПР100',
+    modules: 5,
+    heightMm: 90,
+    depthMm: 58,
+    visualType: 'plc',
+    defaultDesignationPrefix: 'PR',
+    rating: '230V 8DI 4DO(Р)',
+    ratedAmps: null,
+    poles: 2,
+    price: 9200,
+    terminals: makePrTerminals({ is230V: true, di: 4, ai: 0, doCount: 4, ao: 0, rs485: true })
+  },
+  {
+    id: 'owen-pr102-24',
+    category: 'smart',
+    brand: 'ОВЕН',
+    model: 'ПР102-24.2416.03.1',
+    article: 'PR102-24.2416.03.1',
+    name: 'Программируемое реле ОВЕН ПР102 =24В (16DI/8AI, 14DO/2AO)',
+    shortLabel: 'ОВЕН ПР102',
+    modules: 7,
+    heightMm: 90,
+    depthMm: 58,
+    visualType: 'plc',
+    defaultDesignationPrefix: 'PR',
+    rating: '24V 24I/16O RS-485',
+    ratedAmps: null,
+    poles: 2,
+    price: 17500,
+    terminals: makePrTerminals({ is230V: false, di: 4, ai: 2, doCount: 4, ao: 2, rs485: true })
+  },
+  {
+    id: 'owen-pr102-230',
+    category: 'smart',
+    brand: 'ОВЕН',
+    model: 'ПР102-230.2416.01.1',
+    article: 'PR102-230.2416.01.1',
+    name: 'Программируемое реле ОВЕН ПР102 ~230В (24DI, 16DO)',
+    shortLabel: 'ОВЕН ПР102',
+    modules: 7,
+    heightMm: 90,
+    depthMm: 58,
+    visualType: 'plc',
+    defaultDesignationPrefix: 'PR',
+    rating: '230V 24DI 16DO(Р)',
+    ratedAmps: null,
+    poles: 2,
+    price: 16800,
+    terminals: makePrTerminals({ is230V: true, di: 5, ai: 0, doCount: 5, ao: 0, rs485: true })
+  },
+  {
+    id: 'owen-pr103-24',
+    category: 'smart',
+    brand: 'ОВЕН',
+    model: 'ПР103-24.1610.03.2.0',
+    article: 'PR103-24.1610.03.2.0',
+    name: 'Программируемое реле ОВЕН ПР103 =24В Ethernet (10DI/6AI, 10DO)',
+    shortLabel: 'ОВЕН ПР103',
+    modules: 7,
+    heightMm: 90,
+    depthMm: 58,
+    visualType: 'plc',
+    defaultDesignationPrefix: 'PR',
+    rating: '24V 16I/10O ETH',
+    ratedAmps: null,
+    poles: 2,
+    price: 18400,
+    terminals: makePrTerminals({ is230V: false, di: 4, ai: 2, doCount: 4, ao: 0, rs485: true, eth: true })
+  },
+  {
+    id: 'owen-pr103-230',
+    category: 'smart',
+    brand: 'ОВЕН',
+    model: 'ПР103-230.1610.01.1.0',
+    article: 'PR103-230.1610.01.1.0',
+    name: 'Программируемое реле ОВЕН ПР103 ~230В Ethernet (16DI, 10DO)',
+    shortLabel: 'ОВЕН ПР103',
+    modules: 7,
+    heightMm: 90,
+    depthMm: 58,
+    visualType: 'plc',
+    defaultDesignationPrefix: 'PR',
+    rating: '230V 16DI/10DO ETH',
+    ratedAmps: null,
+    poles: 2,
+    price: 17900,
+    terminals: makePrTerminals({ is230V: true, di: 5, ai: 0, doCount: 4, ao: 0, rs485: true, eth: true })
+  },
+  {
+    id: 'owen-pr200-24',
+    category: 'smart',
+    brand: 'ОВЕН',
+    model: 'ПР200-24.2.2.0',
+    article: 'PR200-24.2.2.0',
+    name: 'Программируемое реле с экраном ОВЕН ПР200 =24В (8DI/4AI, 8DO/2AO)',
+    shortLabel: 'ОВЕН ПР200',
+    modules: 7,
+    heightMm: 90,
+    depthMm: 58,
+    visualType: 'pr_screen',
+    defaultDesignationPrefix: 'PR',
+    rating: '24V LCD 2×16 2×RS485',
+    ratedAmps: null,
+    poles: 2,
+    price: 16200,
+    terminals: makePrTerminals({ is230V: false, di: 4, ai: 2, doCount: 4, ao: 2, rs485: true })
+  },
+  {
+    id: 'owen-pr200-220',
+    category: 'smart',
+    brand: 'ОВЕН',
+    model: 'ПР200-220.2.2.0',
+    article: 'PR200-220.2.2.0',
+    name: 'Программируемое реле с экраном ОВЕН ПР200 ~230В (8DI, 8DO)',
+    shortLabel: 'ОВЕН ПР200',
+    modules: 7,
+    heightMm: 90,
+    depthMm: 58,
+    visualType: 'pr_screen',
+    defaultDesignationPrefix: 'PR',
+    rating: '230V LCD 2×16 2×RS485',
+    ratedAmps: null,
+    poles: 2,
+    price: 15400,
+    terminals: makePrTerminals({ is230V: true, di: 5, ai: 0, doCount: 5, ao: 0, rs485: true })
+  },
+  {
+    id: 'owen-pr205-24',
+    category: 'smart',
+    brand: 'ОВЕН',
+    model: 'ПР205-24.1211.06.2.0',
+    article: 'PR205-24.1211.06.2.0',
+    name: 'Программируемое реле с цветным экраном ОВЕН ПР205 =24В (Ethernet)',
+    shortLabel: 'ОВЕН ПР205',
+    modules: 7,
+    heightMm: 96,
+    depthMm: 62,
+    visualType: 'pr_screen',
+    defaultDesignationPrefix: 'PR',
+    rating: '24V TFT 2.4" ETH',
+    ratedAmps: null,
+    poles: 2,
+    price: 23900,
+    terminals: makePrTerminals({ is230V: false, di: 4, ai: 2, doCount: 4, ao: 2, rs485: true, eth: true })
+  },
+  {
+    id: 'owen-pr205-230',
+    category: 'smart',
+    brand: 'ОВЕН',
+    model: 'ПР205-230.1211.01.1.0',
+    article: 'PR205-230.1211.01.1.0',
+    name: 'Программируемое реле с цветным экраном ОВЕН ПР205 ~230В (Ethernet)',
+    shortLabel: 'ОВЕН ПР205',
+    modules: 7,
+    heightMm: 96,
+    depthMm: 62,
+    visualType: 'pr_screen',
+    defaultDesignationPrefix: 'PR',
+    rating: '230V TFT 2.4" ETH',
+    ratedAmps: null,
+    poles: 2,
+    price: 22900,
+    terminals: makePrTerminals({ is230V: true, di: 5, ai: 0, doCount: 4, ao: 0, rs485: true, eth: true })
+  },
+  {
+    id: 'owen-pr225-24',
+    category: 'smart',
+    brand: 'ОВЕН',
+    isPlateDevice: true,
+    mountZone: 'plate',
+    model: 'ПР225-24.1211.06.2.0',
+    article: 'PR225-24.1211.06.2.0',
+    name: 'Щитовое программируемое реле ОВЕН ПР225 =24В (3.5" TFT, Ethernet)',
+    shortLabel: 'ОВЕН ПР225',
+    modules: 6,
+    widthMm: 100,
+    heightMm: 100,
+    depthMm: 72,
+    visualType: 'pr_screen',
+    defaultDesignationPrefix: 'PR',
+    rating: '24V 3.5" TFT ETH',
+    ratedAmps: null,
+    poles: 2,
+    price: 27500,
+    terminals: makePrTerminals({ is230V: false, di: 4, ai: 2, doCount: 4, ao: 2, rs485: true, eth: true })
+  },
+  {
+    id: 'owen-prm-24-1',
+    category: 'smart',
+    brand: 'ОВЕН',
+    model: 'ПРМ-24.1',
+    article: 'PRM-24.1',
+    name: 'Модуль расширения ОВЕН ПРМ-24.1 =24В (8DI, 8DO реле)',
+    shortLabel: 'ОВЕН ПРМ-1',
+    modules: 4,
+    heightMm: 90,
+    depthMm: 58,
+    visualType: 'relay_module',
+    defaultDesignationPrefix: 'PM',
+    rating: '24V 8DI 8DO(Р)',
+    ratedAmps: null,
+    poles: 2,
+    price: 7600,
+    terminals: makePrTerminals({ is230V: false, di: 4, ai: 0, doCount: 4, ao: 0, rs485: false })
+  },
+  {
+    id: 'owen-prm-220-1',
+    category: 'smart',
+    brand: 'ОВЕН',
+    model: 'ПРМ-220.1',
+    article: 'PRM-220.1',
+    name: 'Модуль расширения ОВЕН ПРМ-220.1 ~230В (8DI, 8DO реле)',
+    shortLabel: 'ОВЕН ПРМ-1',
+    modules: 4,
+    heightMm: 90,
+    depthMm: 58,
+    visualType: 'relay_module',
+    defaultDesignationPrefix: 'PM',
+    rating: '230V 8DI 8DO(Р)',
+    ratedAmps: null,
+    poles: 2,
+    price: 7600,
+    terminals: makePrTerminals({ is230V: true, di: 4, ai: 0, doCount: 4, ao: 0, rs485: false })
+  },
+  {
+    id: 'owen-prm-24-2',
+    category: 'smart',
+    brand: 'ОВЕН',
+    model: 'ПРМ-24.2',
+    article: 'PRM-24.2',
+    name: 'Модуль расширения ОВЕН ПРМ-24.2 =24В (4AI, 4DO реле)',
+    shortLabel: 'ОВЕН ПРМ-2',
+    modules: 4,
+    heightMm: 90,
+    depthMm: 58,
+    visualType: 'relay_module',
+    defaultDesignationPrefix: 'PM',
+    rating: '24V 4AI 4DO(Р)',
+    ratedAmps: null,
+    poles: 2,
+    price: 9000,
+    terminals: makePrTerminals({ is230V: false, di: 0, ai: 4, doCount: 4, ao: 0, rs485: false })
+  },
+  {
+    id: 'owen-prm-24-3',
+    category: 'smart',
+    brand: 'ОВЕН',
+    model: 'ПРМ-24.3',
+    article: 'PRM-24.3',
+    name: 'Модуль расширения ОВЕН ПРМ-24.3 =24В (4AI, 2AO)',
+    shortLabel: 'ОВЕН ПРМ-3',
+    modules: 4,
+    heightMm: 90,
+    depthMm: 58,
+    visualType: 'relay_module',
+    defaultDesignationPrefix: 'PM',
+    rating: '24V 4AI 2AO',
+    ratedAmps: null,
+    poles: 2,
+    price: 12700,
+    terminals: makePrTerminals({ is230V: false, di: 0, ai: 4, doCount: 0, ao: 2, rs485: false })
   },
 
   // ===== METERS =====
@@ -2466,6 +2917,126 @@ export const CATALOG = [
     terminals: make3PTerminals()
   },
   {
+    id: 'chint-nvf2g-075-1f',
+    category: 'industrial',
+    isPlateDevice: true,
+    mountZone: 'plate',
+    brand: 'Chint',
+    model: 'NVF2G-0.75/TD2 1Ф',
+    article: '630101',
+    name: 'Частотный преобразователь Chint NVF2G 0.75кВт 1×220В',
+    shortLabel: 'ПЧ 0.75кВт 1Ф',
+    modules: 5,
+    widthMm: 85,
+    heightMm: 154,
+    depthMm: 114,
+    visualType: 'vfd',
+    defaultDesignationPrefix: 'UZ',
+    rating: '0.75kW 1×220V (4.5A)',
+    ratedAmps: 4.5,
+    poles: 1,
+    price: 10900,
+    vfdIncludeBrake: false,
+    vfdIoConfig: { ...DEFAULT_VFD_IO },
+    terminals: makeVfdTerminals1P()
+  },
+  {
+    id: 'chint-nvf2g-075',
+    category: 'industrial',
+    isPlateDevice: true,
+    mountZone: 'plate',
+    brand: 'Chint',
+    model: 'NVF2G-0.75/TS4 3Ф',
+    article: '630104',
+    name: 'Частотный преобразователь Chint NVF2G 0.75кВт 3×380В',
+    shortLabel: 'ПЧ 0.75кВт 3Ф',
+    modules: 5,
+    widthMm: 85,
+    heightMm: 154,
+    depthMm: 114,
+    visualType: 'vfd',
+    defaultDesignationPrefix: 'UZ',
+    rating: '0.75kW 3×380V (2.5A)',
+    ratedAmps: 2.5,
+    poles: 3,
+    price: 12400,
+    vfdIncludeBrake: false,
+    vfdIoConfig: { ...DEFAULT_VFD_IO },
+    terminals: makeVfdTerminals3P({ includeBrake: false })
+  },
+  {
+    id: 'chint-nvf2g-15-1f',
+    category: 'industrial',
+    isPlateDevice: true,
+    mountZone: 'plate',
+    brand: 'Chint',
+    model: 'NVF2G-1.5/TD2 1Ф',
+    article: '630102',
+    name: 'Частотный преобразователь Chint NVF2G 1.5кВт 1×220В',
+    shortLabel: 'ПЧ 1.5кВт 1Ф',
+    modules: 6.5,
+    widthMm: 118,
+    heightMm: 187,
+    depthMm: 173,
+    visualType: 'vfd',
+    defaultDesignationPrefix: 'UZ',
+    rating: '1.5kW 1×220V (7.0A)',
+    ratedAmps: 7,
+    poles: 1,
+    price: 13500,
+    vfdIncludeBrake: false,
+    vfdIoConfig: { ...DEFAULT_VFD_IO },
+    terminals: makeVfdTerminals1P()
+  },
+  {
+    id: 'chint-nvf2g-15',
+    category: 'industrial',
+    isPlateDevice: true,
+    mountZone: 'plate',
+    brand: 'Chint',
+    model: 'NVF2G-1.5/TS4 3Ф',
+    article: '630105',
+    name: 'Частотный преобразователь Chint NVF2G 1.5кВт 3×380В',
+    shortLabel: 'ПЧ 1.5кВт 3Ф',
+    modules: 6.5,
+    widthMm: 118,
+    heightMm: 187,
+    depthMm: 173,
+    visualType: 'vfd',
+    defaultDesignationPrefix: 'UZ',
+    rating: '1.5kW 3×380V (3.7A)',
+    ratedAmps: 3.7,
+    poles: 3,
+    price: 14800,
+    vfdIncludeBrake: true,
+    vfdIoConfig: { ...DEFAULT_VFD_IO },
+    terminals: makeVfdTerminals3P({ includeBrake: true })
+  },
+  {
+    id: 'chint-nvf2g-22-1f',
+    category: 'industrial',
+    isPlateDevice: true,
+    mountZone: 'plate',
+    brand: 'Chint',
+    model: 'NVF2G-2.2/TD2 1Ф',
+    article: '630103',
+    name: 'Частотный преобразователь Chint NVF2G 2.2кВт 1×220В',
+    shortLabel: 'ПЧ 2.2кВт 1Ф',
+    modules: 6.5,
+    widthMm: 118,
+    heightMm: 187,
+    depthMm: 173,
+    visualType: 'vfd',
+    defaultDesignationPrefix: 'UZ',
+    rating: '2.2kW 1×220V (10.0A)',
+    ratedAmps: 10,
+    poles: 1,
+    price: 15900,
+    vfdIncludeBrake: false,
+    vfdIoConfig: { ...DEFAULT_VFD_IO },
+    terminals: makeVfdTerminals1P()
+  },
+  {
     id: 'chint-nvf2g-22',
     category: 'industrial',
     isPlateDevice: true,
@@ -2473,28 +3044,93 @@ export const CATALOG = [
     brand: 'Chint',
     model: 'NVF2G-2.2/TS4 3Ф',
     article: '275022',
-    name: 'Частотный преобразователь Chint NVF2G 2.2кВт 380В',
-    shortLabel: 'ПЧ 2.2кВт',
-    modules: 6,
-    widthMm: 105,
-    heightMm: 155,
+    name: 'Частотный преобразователь Chint NVF2G 2.2кВт 3×380В',
+    shortLabel: 'ПЧ 2.2кВт 3Ф',
+    modules: 6.5,
+    widthMm: 118,
+    heightMm: 187,
+    depthMm: 173,
     visualType: 'vfd',
     defaultDesignationPrefix: 'UZ',
-    rating: '2.2kW 3×380V',
-    ratedAmps: 6,
+    rating: '2.2kW 3×380V (5.0A)',
+    ratedAmps: 5,
     poles: 3,
     price: 16500,
-    terminals: [
-      { id: 'r',  label: 'R',  side: 'top', offsetRatio: 0.16, poleType: 'L1' },
-      { id: 's',  label: 'S',  side: 'top', offsetRatio: 0.40, poleType: 'L2' },
-      { id: 't',  label: 'T',  side: 'top', offsetRatio: 0.64, poleType: 'L3' },
-      { id: 'pe', label: 'PE', side: 'top', offsetRatio: 0.86, poleType: 'PE' },
-      { id: 'u',  label: 'U',  side: 'bottom', offsetRatio: 0.14, poleType: 'L1' },
-      { id: 'v',  label: 'V',  side: 'bottom', offsetRatio: 0.34, poleType: 'L2' },
-      { id: 'w',  label: 'W',  side: 'bottom', offsetRatio: 0.54, poleType: 'L3' },
-      { id: 'di1',label: 'DI1',side: 'bottom', offsetRatio: 0.74, poleType: 'SIG' },
-      { id: 'rs', label: '485',side: 'bottom', offsetRatio: 0.90, poleType: 'RS485' }
-    ]
+    vfdIncludeBrake: true,
+    vfdIoConfig: { ...DEFAULT_VFD_IO },
+    terminals: makeVfdTerminals3P({ includeBrake: true })
+  },
+  {
+    id: 'chint-nvf2g-37',
+    category: 'industrial',
+    isPlateDevice: true,
+    mountZone: 'plate',
+    brand: 'Chint',
+    model: 'NVF2G-3.7/TS4 (4.0 кВт) 3Ф',
+    article: '630107',
+    name: 'Частотный преобразователь Chint NVF2G 3.7/4.0кВт 3×380В',
+    shortLabel: 'ПЧ 3.7/4кВт',
+    modules: 6.5,
+    widthMm: 118,
+    heightMm: 187,
+    depthMm: 173,
+    visualType: 'vfd',
+    defaultDesignationPrefix: 'UZ',
+    rating: '3.7/4.0kW 3×380V (9.0A)',
+    ratedAmps: 9,
+    poles: 3,
+    price: 21500,
+    vfdIncludeBrake: true,
+    vfdIoConfig: { ...DEFAULT_VFD_IO },
+    terminals: makeVfdTerminals3P({ includeBrake: true })
+  },
+  {
+    id: 'chint-nvf2g-55',
+    category: 'industrial',
+    isPlateDevice: true,
+    mountZone: 'plate',
+    brand: 'Chint',
+    model: 'NVF2G-5.5/TS4 3Ф',
+    article: '630108',
+    name: 'Частотный преобразователь Chint NVF2G 5.5кВт 3×380В',
+    shortLabel: 'ПЧ 5.5кВт 3Ф',
+    modules: 9,
+    widthMm: 155,
+    heightMm: 247,
+    depthMm: 189,
+    visualType: 'vfd',
+    defaultDesignationPrefix: 'UZ',
+    rating: '5.5kW 3×380V (13.0A)',
+    ratedAmps: 13,
+    poles: 3,
+    price: 28900,
+    vfdIncludeBrake: true,
+    vfdIoConfig: { ...DEFAULT_VFD_IO },
+    terminals: makeVfdTerminals3P({ includeBrake: true })
+  },
+  {
+    id: 'chint-nvf2g-75',
+    category: 'industrial',
+    isPlateDevice: true,
+    mountZone: 'plate',
+    brand: 'Chint',
+    model: 'NVF2G-7.5/TS4 3Ф',
+    article: '630109',
+    name: 'Частотный преобразователь Chint NVF2G 7.5кВт 3×380В',
+    shortLabel: 'ПЧ 7.5кВт 3Ф',
+    modules: 9,
+    widthMm: 155,
+    heightMm: 247,
+    depthMm: 189,
+    visualType: 'vfd',
+    defaultDesignationPrefix: 'UZ',
+    rating: '7.5kW 3×380V (17.0A)',
+    ratedAmps: 17,
+    poles: 3,
+    price: 34500,
+    vfdIncludeBrake: true,
+    vfdIoConfig: { ...DEFAULT_VFD_IO },
+    terminals: makeVfdTerminals3P({ includeBrake: true })
   },
   {
     id: 'owen-pchv1-40',
@@ -2509,23 +3145,16 @@ export const CATALOG = [
     modules: 6.5,
     widthMm: 115,
     heightMm: 165,
+    depthMm: 175,
     visualType: 'vfd',
     defaultDesignationPrefix: 'UZ',
     rating: '4.0kW 3×380V',
     ratedAmps: 10,
     poles: 3,
     price: 22900,
-    terminals: [
-      { id: 'r',  label: 'L1', side: 'top', offsetRatio: 0.16, poleType: 'L1' },
-      { id: 's',  label: 'L2', side: 'top', offsetRatio: 0.40, poleType: 'L2' },
-      { id: 't',  label: 'L3', side: 'top', offsetRatio: 0.64, poleType: 'L3' },
-      { id: 'pe', label: 'PE', side: 'top', offsetRatio: 0.86, poleType: 'PE' },
-      { id: 'u',  label: 'U',  side: 'bottom', offsetRatio: 0.14, poleType: 'L1' },
-      { id: 'v',  label: 'V',  side: 'bottom', offsetRatio: 0.34, poleType: 'L2' },
-      { id: 'w',  label: 'W',  side: 'bottom', offsetRatio: 0.54, poleType: 'L3' },
-      { id: 'di1',label: 'DI1',side: 'bottom', offsetRatio: 0.74, poleType: 'SIG' },
-      { id: 'rs', label: '485',side: 'bottom', offsetRatio: 0.90, poleType: 'RS485' }
-    ]
+    vfdIncludeBrake: true,
+    vfdIoConfig: { ...DEFAULT_VFD_IO },
+    terminals: makeVfdTerminals3P({ includeBrake: true })
   },
   {
     id: 'chint-nh40-160',

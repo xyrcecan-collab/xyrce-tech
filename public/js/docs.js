@@ -3,6 +3,7 @@ import { computeConsumables, getEnclosureLayout, routeAllWires } from './router.
 import { formatMoney, fromDisplayMoney, getCurrencySymbol, toDisplayMoney } from './settings.js';
 import { store } from './state.js';
 import { escXml } from './deviceRenderer.js';
+import { buildXlsxBlob } from './xlsx.js';
 
 function fmtNum(n, dec = 0) {
   return Number(n || 0).toLocaleString('ru-RU', {
@@ -12,7 +13,7 @@ function fmtNum(n, dec = 0) {
 }
 
 function downloadBlob(filename, content, mimeType) {
-  const blob = new Blob([content], { type: mimeType });
+  const blob = content instanceof Blob ? content : new Blob([content], { type: mimeType });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
@@ -27,7 +28,7 @@ function buildBomData(project, settings) {
   const routed = routeAllWires(project);
   const cons = computeConsumables(project, routed, settings);
   const enc = project.enclosure;
-  const rates = project.rates || { ...DEFAULT_RATES };
+  const rates = { ...DEFAULT_RATES, ...(project.rates || {}) };
 
   // Group equipment by catalog/model/price
   const equipMap = new Map();
@@ -51,7 +52,7 @@ function buildBomData(project, settings) {
       equipMap.set(key, {
         key,
         isEnclosure: false,
-        category: 'Модульное',
+        category: d.visualType === 'vfd' ? 'Частотный преобразователь' : (d.mountZone === 'plate' ? 'Монтажная панель' : 'Модульное'),
         brand: d.brand,
         model: d.model,
         article: d.article || '—',
@@ -113,13 +114,18 @@ function buildBomData(project, settings) {
 
   const usedModules = Math.round(
     project.devices
-      .filter(d => !d.mountZone || d.mountZone === 'rail')
+      .filter(d => (!d.mountZone || d.mountZone === 'rail') && d.visualType !== 'vfd')
       .reduce((s, d) => s + (Number(d.modules) || 0), 0) * 10
   ) / 10;
+  const vfdCount = project.devices.filter(d => d.visualType === 'vfd').length;
   const wireEnds = project.wires.length * 2;
 
   const workRows = [
     { id: 'moduleInstall', name: 'Установка и расключение модулей на DIN-рейку', qty: usedModules, unit: 'мод.', rate: Number(rates.moduleInstall) || 0 },
+    ...(vfdCount > 0 ? [
+      { id: 'vfdInstall', name: 'Монтаж и подключение частотного преобразователя (ПЧ)', qty: vfdCount, unit: 'шт', rate: Number(rates.vfdInstall ?? DEFAULT_RATES.vfdInstall) || 0 },
+      { id: 'vfdSetup', name: 'Настройка и параметрирование частотного преобразователя (ПЧ)', qty: vfdCount, unit: 'шт', rate: Number(rates.vfdSetup ?? DEFAULT_RATES.vfdSetup) || 0 }
+    ] : []),
     { id: 'wireEnd', name: 'Разделка, опрессовка НШВИ и подключение концов проводов', qty: wireEnds, unit: 'конец', rate: Number(rates.wireEnd) || 0 },
     { id: 'panelPrep', name: 'Слесарная подготовка корпуса, маркировка и проверка', qty: 1, unit: 'щит', rate: Number(rates.panelPrep) || 0 }
   ].map(w => ({ ...w, sum: Math.round(w.qty * w.rate) }));
@@ -142,75 +148,207 @@ function buildBomData(project, settings) {
   return { routed, cons, equipRows, workRows, equipTotal, consTotal, workTotal, markupPct, vatPct, vatAmount, grandTotal, rates };
 }
 
-function buildExcelXml(project, bom, settings) {
-  const esc = escXml;
+function buildExcelWorkbook(project, bom, settings) {
   const sym = getCurrencySymbol(settings);
   const moneyVal = (base) => toDisplayMoney(base, settings);
-  const rowXml = (cells, styleId = '') =>
-    `<Row>${cells.map(c => {
-      const isNum = typeof c === 'number' && !Number.isNaN(c);
-      const st = styleId ? ` ss:StyleID="${styleId}"` : '';
-      return `<Cell${st}><Data ss:Type="${isNum ? 'Number' : 'String'}">${isNum ? c : esc(c)}</Data></Cell>`;
-    }).join('')}</Row>`;
+  const projTitle = project.name || 'Электрощит';
+  const dateStr = new Date().toLocaleDateString('ru-RU');
+  const subtitle = `${project.enclosure?.name || ''} • Сформировано: ${dateStr} • Валюта: ${sym}`;
 
-  const sheet1 = [
-    rowXml(['№', 'Наименование', 'Бренд', 'Модель / Артикул', 'Кол-во', 'Ед.', `Цена, ${sym}`, `Сумма, ${sym}`], 'Header'),
-    ...bom.equipRows.map((r, i) => rowXml([i + 1, r.name, r.brand, `${r.model} (${r.article})`, r.qty, r.unit, moneyVal(r.price), moneyVal(r.sum)])),
-    rowXml(['', 'Итого оборудование:', '', '', '', '', '', moneyVal(bom.equipTotal)], 'Bold')
-  ].join('\n');
+  const c = (v, s = 0) => ({ v, s });
+  const headerRow = (cols) => ({ height: 26, cells: cols.map(lbl => c(lbl, 3)) });
 
-  const sheet2 = [
-    rowXml(['Позиция', 'Детали / Цепь', 'Кол-во', 'Ед.', `Цена, ${sym}`, `Сумма, ${sym}`], 'Header'),
-    ...bom.cons.wiresSummary.map(w => rowXml([`${w.grade} ${w.section} мм²`, w.netLabel, w.withReserveM, 'м', moneyVal(w.pricePerM), moneyVal(w.totalPrice)])),
-    ...bom.cons.ferrules.map(f => rowXml([`Наконечник ${f.type}`, `${f.section} мм²`, f.qty, 'шт', moneyVal(f.unitPrice), moneyVal(f.totalPrice)])),
-    rowXml(['DIN-рейка перфорированная 35×7.5', `Оцинкованная сталь (${bom.cons.dinRailCount} шт.)`, bom.cons.dinRailM, 'м', moneyVal(260), moneyVal(bom.cons.dinRailPrice)]),
-    rowXml(['Стопор-ограничитель на DIN-рейку', 'Фиксация модулей', bom.cons.stopClampsQty, 'шт', moneyVal(45), moneyVal(bom.cons.stopClampsPrice)]),
-    ...(bom.cons.perfDuctGroups || []).map(g =>
-      rowXml([`Перфокороб ${g.brand} ${g.model} (${g.widthMm}×${g.depthMm} мм)`, `${g.segments} отр. (ЩМП)`, g.lengthM, 'м', moneyVal(g.pricePerM), moneyVal(g.totalPrice)])
-    ),
-    rowXml(['Итого расходные материалы:', '', '', '', '', moneyVal(bom.consTotal)], 'Bold')
-  ].join('\n');
+  // Sheet 1: Спецификация оборудования
+  const specRows = [
+    { height: 26, cells: [c(`Спецификация оборудования: ${projTitle}`, 1), c('', 1), c('', 1), c('', 1), c('', 1), c('', 1), c('', 1), c('', 1)] },
+    { height: 18, cells: [c(subtitle, 2), c('', 2), c('', 2), c('', 2), c('', 2), c('', 2), c('', 2), c('', 2)] },
+    headerRow(['№', 'Наименование', 'Бренд', 'Модель / Артикул', 'Кол-во', 'Ед.', `Цена, ${sym}`, `Сумма, ${sym}`]),
+    ...bom.equipRows.map((r, i) => [
+      c(i + 1, 4),
+      c(r.name, 12),
+      c(r.brand, 4),
+      c(`${r.model}${r.article && r.article !== '—' ? ` (${r.article})` : ''}`, 12),
+      c(r.qty, 5),
+      c(r.unit, 4),
+      c(moneyVal(r.price), 6),
+      c(moneyVal(r.sum), 6)
+    ]),
+    {
+      height: 22,
+      cells: [
+        c('', 7),
+        c('Итого оборудование:', 7),
+        c('', 7),
+        c('', 7),
+        c('', 7),
+        c('', 7),
+        c('', 7),
+        c(moneyVal(bom.equipTotal), 9)
+      ]
+    }
+  ];
 
-  const sheet3 = [
-    rowXml(['Вид работ', 'Объём', 'Ед.', `Тариф, ${sym}`, `Сумма, ${sym}`], 'Header'),
-    ...bom.workRows.map(w => rowXml([w.name, w.qty, w.unit, moneyVal(w.rate), moneyVal(w.sum)])),
-    rowXml(['Итого сборочные работы:', '', '', '', moneyVal(bom.workTotal)], 'Bold'),
-    rowXml(['Наценка, %', bom.markupPct, '%', '', '']),
-    ...(bom.vatPct > 0 ? [rowXml([`НДС (${bom.vatPct}%)`, bom.vatPct, '%', '', moneyVal(bom.vatAmount)])] : []),
-    rowXml(['ИТОГО ПО ПРОЕКТУ:', '', '', '', moneyVal(bom.grandTotal)], 'Bold')
-  ].join('\n');
+  // Sheet 2: Расходные материалы
+  const consRows = [
+    { height: 26, cells: [c(`Кабельно-проводниковая продукция и расходники: ${projTitle}`, 1), c('', 1), c('', 1), c('', 1), c('', 1), c('', 1)] },
+    { height: 18, cells: [c(subtitle, 2), c('', 2), c('', 2), c('', 2), c('', 2), c('', 2)] },
+    headerRow(['Позиция', 'Детали / Цепь', 'Кол-во', 'Ед.', `Цена, ${sym}`, `Сумма, ${sym}`]),
+    ...bom.cons.wiresSummary.map(w => [
+      c(`${w.grade} ${w.section} мм²`, 12),
+      c(`${w.netLabel} (${w.count} отр., +${bom.cons.wireReservePct}% запас)`, 12),
+      c(w.withReserveM, 5),
+      c('м', 4),
+      c(moneyVal(w.pricePerM), 6),
+      c(moneyVal(w.totalPrice), 6)
+    ]),
+    ...bom.cons.ferrules.map(f => [
+      c(`Наконечник втулочный ${f.type}`, 12),
+      c(`Под сечение ${f.section} мм²`, 12),
+      c(f.qty, 5),
+      c('шт', 4),
+      c(moneyVal(f.unitPrice), 6),
+      c(moneyVal(f.totalPrice), 6)
+    ]),
+    [
+      c('DIN-рейка перфорированная 35×7.5', 12),
+      c(`Оцинкованная сталь (${bom.cons.dinRailCount} шт.)`, 12),
+      c(bom.cons.dinRailM, 5),
+      c('м', 4),
+      c(moneyVal(260), 6),
+      c(moneyVal(bom.cons.dinRailPrice), 6)
+    ],
+    [
+      c('Стопор-ограничитель на DIN-рейку', 12),
+      c('Фиксация модулей (по 2 шт./рейка)', 12),
+      c(bom.cons.stopClampsQty, 5),
+      c('шт', 4),
+      c(moneyVal(45), 6),
+      c(moneyVal(bom.cons.stopClampsPrice), 6)
+    ],
+    ...(bom.cons.perfDuctGroups || []).map(g => [
+      c(`Перфокороб ${g.brand} ${g.model} (${g.widthMm}×${g.depthMm} мм)`, 12),
+      c(`${g.segments} отр. на монтажной панели ЩМП`, 12),
+      c(g.lengthM, 5),
+      c('м', 4),
+      c(moneyVal(g.pricePerM), 6),
+      c(moneyVal(g.totalPrice), 6)
+    ]),
+    {
+      height: 22,
+      cells: [
+        c('Итого расходные материалы:', 7),
+        c('', 7),
+        c('', 7),
+        c('', 7),
+        c('', 7),
+        c(moneyVal(bom.consTotal), 9)
+      ]
+    }
+  ];
 
+  // Sheet 3: Сборочные работы и сводный итог
+  const workSheetRows = [
+    { height: 26, cells: [c(`Сборочные работы и сводная смета: ${projTitle}`, 1), c('', 1), c('', 1), c('', 1), c('', 1)] },
+    { height: 18, cells: [c(subtitle, 2), c('', 2), c('', 2), c('', 2), c('', 2)] },
+    headerRow(['Вид работ / Раздел сметы', 'Объём', 'Ед.', `Тариф, ${sym}`, `Сумма, ${sym}`]),
+    ...bom.workRows.map(w => [
+      c(w.name, 12),
+      c(w.qty, 5),
+      c(w.unit, 4),
+      c(moneyVal(w.rate), 6),
+      c(moneyVal(w.sum), 6)
+    ]),
+    {
+      height: 22,
+      cells: [
+        c('Итого сборочные работы:', 7),
+        c('', 7),
+        c('', 7),
+        c('', 7),
+        c(moneyVal(bom.workTotal), 9)
+      ]
+    },
+    { height: 12, cells: [] },
+    [c('Оборудование и корпус', 12), c('', 0), c('', 0), c('', 0), c(moneyVal(bom.equipTotal), 6)],
+    [c('Провода и расходные материалы', 12), c('', 0), c('', 0), c('', 0), c(moneyVal(bom.consTotal), 6)],
+    [c('Сборочные работы', 12), c('', 0), c('', 0), c('', 0), c(moneyVal(bom.workTotal), 6)],
+    ...(bom.markupPct > 0 ? [[
+      c(`Наценка / коэффициент (${bom.markupPct}%)`, 12),
+      c(bom.markupPct, 5),
+      c('%', 4),
+      c('', 0),
+      c(moneyVal((bom.equipTotal + bom.consTotal + bom.workTotal) * (bom.markupPct / 100)), 6)
+    ]] : []),
+    ...(bom.vatPct > 0 ? [[
+      c(`НДС (${bom.vatPct}%)`, 12),
+      c(bom.vatPct, 5),
+      c('%', 4),
+      c('', 0),
+      c(moneyVal(bom.vatAmount), 6)
+    ]] : []),
+    {
+      height: 24,
+      cells: [
+        c('ИТОГО ПО ПРОЕКТУ:', 10),
+        c('', 10),
+        c('', 10),
+        c('', 10),
+        c(moneyVal(bom.grandTotal), 11)
+      ]
+    }
+  ];
+
+  // Sheet 4: Кабельный журнал
   const devMap = new Map(project.devices.map(d => [d.id, d]));
-  const sheet4 = [
-    rowXml(['Марка', 'Цепь', 'Откуда', 'Куда', 'Марка провода', 'Сечение, мм²', 'Длина, мм'], 'Header'),
+  const journalRows = [
+    { height: 26, cells: [c(`Кабельный журнал соединений: ${projTitle}`, 1), c('', 1), c('', 1), c('', 1), c('', 1), c('', 1), c('', 1)] },
+    { height: 18, cells: [c(subtitle, 2), c('', 2), c('', 2), c('', 2), c('', 2), c('', 2), c('', 2)] },
+    headerRow(['Бирка', 'Цепь', 'Откуда', 'Куда', 'Марка провода', 'Сечение, мм²', 'Длина, мм']),
     ...bom.routed.map(rw => {
       const f = devMap.get(rw.wire.fromDeviceId);
       const t = devMap.get(rw.wire.toDeviceId);
-      return rowXml([
-        rw.wire.mark,
-        rw.netInfo.label,
-        `${f?.designation || '?'} : ${rw.from.terminal.label}`,
-        `${t?.designation || '?'} : ${rw.to.terminal.label}`,
-        rw.wire.grade || 'ПуГВ (ПВ-3)',
-        Number(rw.wire.section),
-        rw.lengthMm
-      ]);
+      return [
+        c(rw.wire.mark, 4),
+        c(rw.netInfo.label, 12),
+        c(`${f?.designation || '?'} : ${rw.from.terminal.label}`, 12),
+        c(`${t?.designation || '?'} : ${rw.to.terminal.label}`, 12),
+        c(rw.wire.grade || 'ПуГВ (ПВ-3)', 12),
+        c(Number(rw.wire.section), 5),
+        c(rw.lengthMm, 5)
+      ];
     })
-  ].join('\n');
+  ];
 
-  return `<?xml version="1.0" encoding="UTF-8"?>
-<?mso-application progid="Excel.Sheet"?>
-<Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet"
-  xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet">
-  <Styles>
-    <Style ss:ID="Header"><Font ss:Bold="1"/><Interior ss:Color="#DCE6F1" ss:Pattern="Solid"/></Style>
-    <Style ss:ID="Bold"><Font ss:Bold="1"/></Style>
-  </Styles>
-  <Worksheet ss:Name="Спецификация"><Table>${sheet1}</Table></Worksheet>
-  <Worksheet ss:Name="Расходники"><Table>${sheet2}</Table></Worksheet>
-  <Worksheet ss:Name="Работы и итог"><Table>${sheet3}</Table></Worksheet>
-  <Worksheet ss:Name="Кабельный журнал"><Table>${sheet4}</Table></Worksheet>
-</Workbook>`;
+  return buildXlsxBlob([
+    {
+      name: 'Спецификация',
+      colWidths: [6, 44, 15, 28, 10, 8, 15, 16],
+      merges: ['A1:H1', 'A2:H2'],
+      freezeRows: 3,
+      rows: specRows
+    },
+    {
+      name: 'Расходники',
+      colWidths: [34, 30, 12, 8, 15, 16],
+      merges: ['A1:F1', 'A2:F2'],
+      freezeRows: 3,
+      rows: consRows
+    },
+    {
+      name: 'Работы и итог',
+      colWidths: [58, 12, 10, 16, 18],
+      merges: ['A1:E1', 'A2:E2'],
+      freezeRows: 3,
+      rows: workSheetRows
+    },
+    {
+      name: 'Кабельный журнал',
+      colWidths: [10, 16, 20, 20, 22, 14, 14],
+      merges: ['A1:G1', 'A2:G2'],
+      freezeRows: 3,
+      rows: journalRows
+    }
+  ]);
 }
 
 export function renderBomView(containerEl) {
@@ -228,7 +366,7 @@ export function renderBomView(containerEl) {
           <p class="muted">Автоматический расчёт оборудования, проводов (+${bom.cons.wireReservePct}% запас), наконечников НШВИ / НШВИ(2) и стоимости сборки (${escXml(sym)}).</p>
         </div>
         <div class="doc-actions">
-          <button class="btn btn-primary" id="btn-export-xls">Скачать Excel (.xls)</button>
+          <button class="btn btn-primary" id="btn-export-xls">Скачать Excel (.xlsx)</button>
           <button class="btn btn-secondary" id="btn-export-csv">Скачать CSV</button>
           <button class="btn btn-secondary" id="btn-print-bom">Печать / PDF</button>
         </div>
@@ -370,8 +508,8 @@ export function renderBomView(containerEl) {
   });
 
   containerEl.querySelector('#btn-export-xls').addEventListener('click', () => {
-    const xml = buildExcelXml(project, bom, settings);
-    downloadBlob(`${project.name || 'shield'}_spec.xls`, xml, 'application/vnd.ms-excel;charset=utf-8');
+    const blob = buildExcelWorkbook(project, bom, settings);
+    downloadBlob(`${project.name || 'shield'}_spec.xlsx`, blob);
   });
 
   containerEl.querySelector('#btn-export-csv').addEventListener('click', () => {

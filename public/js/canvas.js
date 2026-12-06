@@ -273,6 +273,21 @@ export class CadCanvas {
         `;
         return;
       }
+      if (plateRect.kind === 'std_rail') {
+        const items = (plateRect.ghosts || []).map(g => {
+          const dinTopY = g.y + DEVICE_H_PX / 2 - 35;
+          return `
+            <rect x="${g.x}" y="${g.y}" width="${g.w}" height="${g.h}" rx="4"
+              fill="rgba(16,185,129,0.16)" stroke="#10b981" stroke-width="2" stroke-dasharray="6 3"/>
+            <rect x="${g.x - 12}" y="${dinTopY}" width="${g.w + 24}" height="70" rx="2"
+              fill="rgba(59,130,246,0.22)" stroke="#3b82f6" stroke-width="1.5"/>
+            <text x="${g.x + g.w / 2}" y="${g.y + 18}" text-anchor="middle"
+              font-size="11" font-weight="800" fill="#10b981">${g.label || ''}</text>
+          `;
+        }).join('');
+        ghostLayer.innerHTML = `<g pointer-events="none">${items}</g>`;
+        return;
+      }
       if (plateRect.kind === 'duct') {
         ghostLayer.innerHTML = `
           <g pointer-events="none">
@@ -590,6 +605,21 @@ export class CadCanvas {
         return;
       }
 
+      // 5.7 Check standard DIN rail click (shift vertically)
+      const stdRailEl = e.target.closest('.std-rail-group');
+      if (stdRailEl && ui.tool === 'select') {
+        const row = Number(stdRailEl.dataset.stdRow);
+        store.selectStdRail(row);
+        this.dragState = {
+          type: 'std_rail',
+          row,
+          startWorld: world,
+          moved: false,
+          targetDeltaMm: 0
+        };
+        return;
+      }
+
       // 6. Background click -> clear selection or cancel wire, and allow background pan
       if (ui.pendingWireStart) {
         store.setUI({ pendingWireStart: null });
@@ -742,6 +772,49 @@ export class CadCanvas {
             w: mods * MODULE_PX,
             h: DEVICE_H_PX,
             modules: mods
+          });
+        }
+      } else if (this.dragState.type === 'std_rail') {
+        const rawDyMm = (world.y - this.dragState.startWorld.y) / PX_PER_MM;
+        if (Math.abs(rawDyMm) > 2) this.dragState.moved = true;
+        if (this.dragState.moved) {
+          const dyMm = Math.round(rawDyMm / 5) * 5;
+          this.dragState.targetDeltaMm = dyMm;
+          const enc = store.state.project.enclosure;
+          const layout = getEnclosureLayout(enc);
+          const row = this.dragState.row;
+          const minGapPx = DEVICE_H_PX + 20;
+          const minY = row === 0 ? 110 : layout.railY(row - 1) + minGapPx;
+          const curY = layout.railY(row);
+          const targetY = Math.max(minY, curY + dyMm * PX_PER_MM);
+          const newOffMm = Math.round((targetY - (layout.topMarginPx + row * layout.railPitchPx)) / PX_PER_MM / 5) * 5;
+          const previewOffsets = Array.from({ length: layout.rows }, (_, i) => Number(enc.railOffsetsMm?.[i]) || 0);
+          previewOffsets[row] = newOffMm;
+          for (let k = row + 1; k < layout.rows; k++) {
+            const prevY = layout.topMarginPx + (k - 1) * layout.railPitchPx + previewOffsets[k - 1] * PX_PER_MM;
+            const curKY = layout.topMarginPx + k * layout.railPitchPx + previewOffsets[k] * PX_PER_MM;
+            if (curKY < prevY + minGapPx) {
+              const reqY = prevY + minGapPx;
+              previewOffsets[k] = Math.ceil((reqY - (layout.topMarginPx + k * layout.railPitchPx)) / PX_PER_MM / 5) * 5;
+            }
+          }
+          const ghosts = [];
+          for (let k = row; k < layout.rows; k++) {
+            const gy = layout.topMarginPx + k * layout.railPitchPx + previewOffsets[k] * PX_PER_MM;
+            if (k === row || Math.abs(gy - layout.railY(k)) > 0.5) {
+              const shiftTxt = previewOffsets[k] ? ` (${previewOffsets[k] > 0 ? '+' : ''}${previewOffsets[k]} мм)` : '';
+              ghosts.push({
+                x: layout.railX,
+                y: gy,
+                w: layout.railWidthPx,
+                h: DEVICE_H_PX,
+                label: `R${k + 1}${shiftTxt}`
+              });
+            }
+          }
+          this._showGhost(0, 0, 1, true, false, 'top', 'rail', {
+            kind: 'std_rail',
+            ghosts
           });
         }
       } else if (this.dragState.type === 'cable_duct') {
@@ -902,6 +975,11 @@ export class CadCanvas {
         this._showGhost(null);
         if (ds.moved && ds.targetXMm !== undefined) {
           store.moveCustomRail(ds.railId, ds.targetXMm, ds.targetYMm);
+        }
+      } else if (ds.type === 'std_rail') {
+        this._showGhost(null);
+        if (ds.moved && ds.targetDeltaMm) {
+          store.moveStdRail(ds.row, ds.targetDeltaMm, { cascade: true });
         }
       } else if (ds.type === 'cable_duct') {
         this._showGhost(null);

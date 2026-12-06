@@ -438,6 +438,8 @@ html, body {
 }
 .device-group, .busbar-group, .custom-rail-group, .cable-duct-group { cursor: grab; }
 .device-group:active, .busbar-group:active, .custom-rail-group:active, .cable-duct-group:active { cursor: grabbing; }
+.std-rail-group { cursor: ns-resize; }
+.std-rail-group:active { cursor: grabbing; }
 .duct-resize-handle.is-h, .rail-resize-handle { cursor: ew-resize; }
 .duct-resize-handle.is-v { cursor: ns-resize; }
 .terminal-pin { cursor: crosshair; transition: r 0.1s; }

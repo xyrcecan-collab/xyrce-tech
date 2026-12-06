@@ -395,10 +395,10 @@ export const TEMPLATES = [
         dev('sh_xt6', 'chint-jxb-4', 1, Number((31.0 / 17.5).toFixed(4)), 'XT6', 'Пуск/Стоп',0,'L1'),
 
         // Монтажная панель ЩМП (силовой ярус)
-        plateDev('sh_qf1', 'chint-nxm-125',  70,  330, 'QF1', 'Ввод 3Ф 100А',    0,   'L1'),
-        plateDev('sh_x1',  'iek-rbd-125',    175, 355, 'X1',  'Блок РБД-125',    0,   'L1'),
-        plateDev('sh_km1', 'chint-nxc-40',   235, 340, 'KM1', 'Пуск ПЧ / Насос', 0,   'L1'),
-        plateDev('sh_uz1', 'chint-nvf2g-22', 325, 325, 'UZ1', 'ПЧ Насос 2.2кВт', 2.2, 'L1')
+        plateDev('sh_qf1', 'chint-nxm-125',  65,  330, 'QF1', 'Ввод 3Ф 100А',    0,   'L1'),
+        plateDev('sh_x1',  'iek-rbd-125',    165, 355, 'X1',  'Блок РБД-125',    0,   'L1'),
+        plateDev('sh_km1', 'chint-nxc-40',   220, 340, 'KM1', 'Пуск ПЧ / Насос', 0,   'L1'),
+        plateDev('sh_uz1', 'chint-nvf2g-22', 302, 330, 'UZ1', 'ПЧ Насос 2.2кВт', 2.2, 'L1')
       ];
 
       const wires = [

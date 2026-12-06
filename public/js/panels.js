@@ -1,5 +1,7 @@
 import {
   CATEGORIES,
+  DEFAULT_RATES,
+  DEFAULT_VFD_IO,
   DUCT_CATALOG,
   ENCLOSURE_PRESETS,
   SHMP_PRESETS,
@@ -8,7 +10,7 @@ import {
   WIRE_SECTIONS
 } from './catalog.js';
 import { TEMPLATES } from './templates.js';
-import { MODULE_MM, computeConsumables, getAllRails, routeAllWires, runElectricalDRC } from './router.js';
+import { MODULE_MM, PX_PER_MM, computeConsumables, getAllRails, getEnclosureLayout, routeAllWires, runElectricalDRC } from './router.js';
 import { formatMoney, fromDisplayMoney, getCurrencySymbol, toDisplayMoney } from './settings.js';
 import { store } from './state.js';
 import { escXml } from './deviceRenderer.js';
@@ -144,7 +146,9 @@ export class SidePanels {
                 <button class="btn btn-sm btn-secondary" id="btn-apply-duct-all">Применить ко всем коробам</button>
                 <button class="btn btn-sm btn-secondary" id="btn-shmp-gen-ducts">Авторамка коробов</button>
               </div>
+              <button class="btn btn-sm btn-primary btn-block" id="btn-route-wires-ducts" style="margin-bottom:6px;">Уложить провода в короб</button>
               <label class="check-row"><input type="checkbox" data-enc-bool="showPerforatedDucts" ${enc.showPerforatedDucts !== false ? 'checked' : ''}><span>Перфорированные кабель-каналы</span></label>
+              <label class="check-row"><input type="checkbox" data-enc-bool="routeWiresInDucts" ${enc.routeWiresInDucts ? 'checked' : ''}><span>Автоукладка проводов в перфокороба</span></label>
             ` : `
               <div class="field-grid-2">
                 <label class="field"><span>Рядов (DIN-реек)</span>
@@ -163,9 +167,18 @@ export class SidePanels {
                 <input class="input" type="number" min="120" max="240" step="5" data-enc-num="railPitchMm" value="${enc.railPitchMm}">
               </label>
             </div>
-            <label class="field"><span>Боковой каб. канал, мм</span>
-              <input class="input" type="number" min="25" max="120" step="5" data-enc-num="sideChannelMm" value="${enc.sideChannelMm}">
-            </label>
+            <div class="field-grid-2">
+              <label class="field"><span>Боковой каб. канал, мм</span>
+                <input class="input" type="number" min="25" max="120" step="5" data-enc-num="sideChannelMm" value="${enc.sideChannelMm}">
+              </label>
+              <label class="field"><span>Отступ реек сверху, мм</span>
+                <input class="input" type="number" min="67" max="400" step="5" data-enc-num="topMarginMm" value="${Math.max(67, Number(enc.topMarginMm) || 67)}">
+              </label>
+            </div>
+            <div class="field-grid-2" style="margin-top:6px;">
+              <button class="btn btn-sm btn-secondary" id="btn-shift-rails-down" title="Сдвинуть все DIN-рейки вниз (чтобы освободить место под верхний короб)">↓ Рейки вниз (+25 мм)</button>
+              <button class="btn btn-sm btn-secondary" id="btn-shift-rails-up" title="Поднять все DIN-рейки вверх">↑ Рейки вверх (−25 мм)</button>
+            </div>
           </div>
 
           <div class="panel-group">
@@ -305,7 +318,7 @@ export class SidePanels {
               : item.isPlateDevice
                 ? 'Установить на монтажную панель ЩМП'
                 : 'Добавить на первую свободную рейку';
-      const dimMeta = (item.category === 'terminals' && item.widthMm)
+      const dimMeta = ((item.category === 'terminals' || item.isPlateDevice) && item.widthMm)
         ? ` • ${item.widthMm}×${item.heightMm}${item.depthMm ? `×${item.depthMm}` : ''}мм`
         : '';
       return `
@@ -429,6 +442,8 @@ export class SidePanels {
             modulesPerRow: p.modulesPerRow,
             railPitchMm: p.railPitchMm,
             sideChannelMm: p.sideChannelMm,
+            topMarginMm: 52,
+            railOffsetsMm: [],
             enclosurePrice: p.price
           });
           setTimeout(() => this.onFitView(), 20);
@@ -497,6 +512,23 @@ export class SidePanels {
         store.generateDefaultShmpDucts(cid);
       });
     }
+    const routeDuctsLeftBtn = this.leftEl.querySelector('#btn-route-wires-ducts');
+    if (routeDuctsLeftBtn) {
+      routeDuctsLeftBtn.addEventListener('click', () => {
+        const res = store.autoRouteWiresInDucts({ toggle: false });
+        if (!res.ok) {
+          alert('На схеме нет перфорированных кабель-каналов. Добавьте короб инструментом «+ Перфокороб» или кнопкой «Авторамка коробов».');
+        }
+      });
+    }
+    const shiftRailsDownBtn = this.leftEl.querySelector('#btn-shift-rails-down');
+    if (shiftRailsDownBtn) {
+      shiftRailsDownBtn.addEventListener('click', () => store.shiftAllRails(25));
+    }
+    const shiftRailsUpBtn = this.leftEl.querySelector('#btn-shift-rails-up');
+    if (shiftRailsUpBtn) {
+      shiftRailsUpBtn.addEventListener('click', () => store.shiftAllRails(-25));
+    }
     const addShmpRailBtn = this.leftEl.querySelector('#btn-shmp-add-rail');
     if (addShmpRailBtn) {
       addShmpRailBtn.addEventListener('click', () => store.setUI({ tool: 'place_rail' }));
@@ -549,8 +581,9 @@ export class SidePanels {
       w: ui.selectedWireId,
       a: ui.selectedAnnotationId,
       r: ui.selectedRailId,
+      srStd: ui.selectedStdRow,
       du: ui.selectedDuctId,
-      sd: selDev ? [selDev.row, selDev.railId, selDev.slot, selDev.xMm, selDev.yMm, selDev.widthMm, selDev.heightMm, selDev.designation, selDev.price] : null,
+      sd: selDev ? [selDev.row, selDev.railId, selDev.slot, selDev.xMm, selDev.yMm, selDev.widthMm, selDev.heightMm, selDev.designation, selDev.price, selDev.vfdIoConfig] : null,
       sr: selRail ? [selRail.label, selRail.modules, selRail.xMm, selRail.yMm] : null,
       sdu: selDuct ? [selDuct.mark, selDuct.catalogId, selDuct.orientation, selDuct.lengthMm, selDuct.xMm, selDuct.yMm, selDuct.pricePerM] : null,
       sb: selBus ? [selBus.row, selBus.railId, selBus.startSlot, selBus.modules, selBus.side, selBus.poles] : null,
@@ -561,6 +594,10 @@ export class SidePanels {
       nDu: (project.cableDucts || []).length,
       rows: project.enclosure.rows,
       mpr: project.enclosure.modulesPerRow,
+      topM: project.enclosure.topMarginMm,
+      rOffs: project.enclosure.railOffsetsMm,
+      rDucts: project.enclosure.routeWiresInDucts,
+      rates: project.rates,
       cur: store.state.settings?.currency,
       rate: store.state.settings?.currencyRate,
       autoConv: store.state.settings?.autoConvertPrices,
@@ -584,6 +621,10 @@ export class SidePanels {
     }
     if (ui.selectedRailId) {
       this._renderCustomRailInspector(ui.selectedRailId);
+      return;
+    }
+    if (ui.selectedStdRow !== null && ui.selectedStdRow !== undefined) {
+      this._renderStdRailInspector(ui.selectedStdRow);
       return;
     }
     if (ui.selectedDuctId) {
@@ -680,6 +721,49 @@ export class SidePanels {
                 <input class="input" type="number" min="40" max="400" step="5" data-dev-num="heightMm" value="${dev.heightMm ?? 120}">
               </label>
             </div>
+            ${dev.depthMm ? `<div class="muted-hint" style="margin-top:4px;">Габариты: <strong>${dev.widthMm}×${dev.heightMm}×${dev.depthMm} мм</strong></div>` : ''}
+            ${dev.visualType === 'vfd' ? (() => {
+              const vio = { ...DEFAULT_VFD_IO, ...(dev.vfdIoConfig || {}) };
+              return `
+                <div style="margin-top:10px; padding-top:8px; border-top:1px solid var(--border);">
+                  <div class="group-title">Клеммы управления ПЧ (входы / выходы)</div>
+                  <div class="field-grid-2">
+                    <label class="field"><span>Дискр. входы (X)</span>
+                      <select class="input input-sm" data-vfd-io-num="diCount">
+                        ${[0, 1, 2, 3, 4, 5, 6].map(n => `<option value="${n}" ${Number(vio.diCount) === n ? 'selected' : ''}>${n}</option>`).join('')}
+                      </select>
+                    </label>
+                    <label class="field"><span>Аналог. входы (AI)</span>
+                      <select class="input input-sm" data-vfd-io-num="aiCount">
+                        ${[0, 1, 2].map(n => `<option value="${n}" ${Number(vio.aiCount) === n ? 'selected' : ''}>${n}</option>`).join('')}
+                      </select>
+                    </label>
+                    <label class="field"><span>Дискр. выходы (Y)</span>
+                      <select class="input input-sm" data-vfd-io-num="doCount">
+                        ${[0, 1, 2].map(n => `<option value="${n}" ${Number(vio.doCount) === n ? 'selected' : ''}>${n}</option>`).join('')}
+                      </select>
+                    </label>
+                    <label class="field"><span>Аналог. выходы (AO)</span>
+                      <select class="input input-sm" data-vfd-io-num="aoCount">
+                        ${[0, 1, 2].map(n => `<option value="${n}" ${Number(vio.aoCount) === n ? 'selected' : ''}>${n}</option>`).join('')}
+                      </select>
+                    </label>
+                  </div>
+                  <label class="field" style="margin-top:4px;"><span>Релейные выходы</span>
+                    <select class="input input-sm" data-vfd-io-num="relayCount">
+                      <option value="0" ${Number(vio.relayCount) === 0 ? 'selected' : ''}>Нет</option>
+                      <option value="1" ${Number(vio.relayCount) === 1 ? 'selected' : ''}>1 реле (TA / TB / TC)</option>
+                      <option value="2" ${Number(vio.relayCount) === 2 ? 'selected' : ''}>2 реле (TA/TB/TC + RA/RC)</option>
+                    </select>
+                  </label>
+                  <div style="display:flex; gap:10px; flex-wrap:wrap; margin-top:6px;">
+                    <label class="check-row"><input type="checkbox" data-vfd-io-bool="hasCom" ${vio.hasCom ? 'checked' : ''}><span>COM</span></label>
+                    <label class="check-row"><input type="checkbox" data-vfd-io-bool="has24v" ${vio.has24v ? 'checked' : ''}><span>+24V</span></label>
+                    <label class="check-row"><input type="checkbox" data-vfd-io-bool="hasRs485" ${vio.hasRs485 ? 'checked' : ''}><span>RS-485</span></label>
+                  </div>
+                </div>
+              `;
+            })() : ''}
           ` : `
             <div class="field-grid-3">
               <label class="field"><span>Ток, А</span>
@@ -781,6 +865,16 @@ export class SidePanels {
           v = fromDisplayMoney(v, store.state.settings);
         }
         store.updateDevice(dev.id, { [key]: v });
+      });
+    });
+    this.rightEl.querySelectorAll('[data-vfd-io-num]').forEach(el => {
+      el.addEventListener('change', () => {
+        store.updateVfdIoConfig(dev.id, { [el.dataset.vfdIoNum]: Number(el.value) || 0 });
+      });
+    });
+    this.rightEl.querySelectorAll('[data-vfd-io-bool]').forEach(el => {
+      el.addEventListener('change', () => {
+        store.updateVfdIoConfig(dev.id, { [el.dataset.vfdIoBool]: el.checked });
       });
     });
 
@@ -1141,6 +1235,59 @@ export class SidePanels {
     });
   }
 
+  _renderStdRailInspector(row) {
+    const { project } = store.state;
+    const enc = project.enclosure;
+    const layout = getEnclosureLayout(enc);
+    if (row < 0 || row >= layout.rows) return this._renderOverviewAndDRC();
+
+    const yMm = Math.round(layout.railY(row) / PX_PER_MM);
+    const offsetMm = Math.round(Number(enc.railOffsetsMm?.[row]) || 0);
+    const devs = project.devices.filter(d => (!d.mountZone || d.mountZone === 'rail') && !d.railId && d.row === row);
+
+    this.rightEl.innerHTML = `
+      <div class="panel-header-bar">
+        <span>DIN-рейка <strong>R${row + 1}</strong></span>
+        <span class="badge">${enc.modulesPerRow}M</span>
+      </div>
+      <div class="panel-scroll">
+        <div class="panel-group">
+          <div class="stat-grid" style="grid-template-columns:repeat(3,1fr); margin-bottom:10px;">
+            <div class="stat-box"><span>Позиция Y</span><strong>${yMm} мм</strong></div>
+            <div class="stat-box"><span>Сдвиг</span><strong>${offsetMm > 0 ? `+${offsetMm}` : offsetMm} мм</strong></div>
+            <div class="stat-box"><span>Аппаратов</span><strong>${devs.length}</strong></div>
+          </div>
+          <div class="field-grid-2" style="margin-bottom:6px;">
+            <button class="btn btn-sm btn-secondary" id="btn-std-rail-up">↑ Вверх (−10 мм)</button>
+            <button class="btn btn-sm btn-secondary" id="btn-std-rail-down">↓ Вниз (+10 мм)</button>
+          </div>
+          <button class="btn btn-sm btn-primary btn-block" id="btn-std-rail-push" style="margin-bottom:6px;">↓ Сдвинуть эту и нижние (+45 мм)</button>
+          <div class="field-grid-2">
+            <button class="btn btn-sm btn-ghost" id="btn-std-rail-reset-one">Сбросить сдвиг этой рейки</button>
+            <button class="btn btn-sm btn-ghost" id="btn-std-rail-reset-all">Сбросить все сдвиги</button>
+          </div>
+          <p class="muted-hint" style="margin-top:8px;">Тяните значок <strong>R${row + 1}↕</strong> или саму рейку вверх/вниз по схеме. При сдвиге вниз нижние рейки автоматически отодвигаются.</p>
+        </div>
+      </div>
+    `;
+
+    this.rightEl.querySelector('#btn-std-rail-up').addEventListener('click', () => {
+      store.moveStdRail(row, -10, { cascade: false });
+    });
+    this.rightEl.querySelector('#btn-std-rail-down').addEventListener('click', () => {
+      store.moveStdRail(row, 10, { cascade: true });
+    });
+    this.rightEl.querySelector('#btn-std-rail-push').addEventListener('click', () => {
+      store.shiftStdRailsFrom(row, 45);
+    });
+    this.rightEl.querySelector('#btn-std-rail-reset-one').addEventListener('click', () => {
+      store.resetStdRailOffsets(row);
+    });
+    this.rightEl.querySelector('#btn-std-rail-reset-all').addEventListener('click', () => {
+      store.resetStdRailOffsets(null);
+    });
+  }
+
   _renderDuctInspector(ductId) {
     const { project } = store.state;
     const d = (project.cableDucts || []).find(x => x.id === ductId);
@@ -1188,6 +1335,7 @@ export class SidePanels {
             </label>
           </div>
           <button class="btn btn-sm btn-secondary btn-block" id="btn-rotate-duct" style="margin-top:6px;">Повернуть на 90°</button>
+          <button class="btn btn-sm btn-primary btn-block" id="btn-duct-auto-route" style="margin-top:6px;">Уложить провода в короб</button>
           <div class="muted-hint" style="margin-top:6px;">Отрезок ${((Number(d.lengthMm) || 300) / 1000).toFixed(2)} м ≈ <strong>${fmtMoney(segCost)}</strong></div>
         </div>
         <div class="panel-actions-row">
@@ -1221,6 +1369,9 @@ export class SidePanels {
     this.rightEl.querySelector('#btn-rotate-duct').addEventListener('click', () => {
       store.updateCableDuct(d.id, { orientation: d.orientation === 'v' ? 'h' : 'v' });
     });
+    this.rightEl.querySelector('#btn-duct-auto-route').addEventListener('click', () => {
+      store.autoRouteWiresInDucts({ toggle: false });
+    });
     this.rightEl.querySelector('#btn-dup-duct').addEventListener('click', () => {
       store.duplicateCableDuct(d.id);
     });
@@ -1235,9 +1386,10 @@ export class SidePanels {
     const customSlots = (project.dinRails || []).reduce((s, r) => s + Math.max(2, Number(r.modules) || 12), 0);
     const totalM = enc.rows * enc.modulesPerRow + customSlots;
     const rawUsedM = project.devices
-      .filter(d => !d.mountZone || d.mountZone === 'rail')
+      .filter(d => (!d.mountZone || d.mountZone === 'rail') && d.visualType !== 'vfd')
       .reduce((s, d) => s + (Number(d.modules) || 0), 0);
     const usedM = Math.round(rawUsedM * 10) / 10;
+    const vfdCount = project.devices.filter(d => d.visualType === 'vfd').length;
     const pct = totalM > 0 ? Math.min(100, Math.round((rawUsedM / totalM) * 100)) : 0;
 
     const settings = store.state.settings;
@@ -1250,8 +1402,13 @@ export class SidePanels {
     const consCost = consumables.wiresSummary.reduce((s, w) => s + w.totalPrice, 0) +
       consumables.ferrules.reduce((s, f) => s + f.totalPrice, 0) +
       consumables.dinRailPrice + consumables.stopClampsPrice + (consumables.perfDuctPrice || 0);
-    const rates = project.rates || { moduleInstall: 450, wireEnd: 120, panelPrep: 3500, markupPct: 0 };
-    const workCost = usedM * (rates.moduleInstall || 0) + project.wires.length * 2 * (rates.wireEnd || 0) + (rates.panelPrep || 0);
+    const rates = { ...DEFAULT_RATES, ...(project.rates || {}) };
+    const workCost =
+      Math.round(usedM * (Number(rates.moduleInstall) || 0)) +
+      Math.round(vfdCount * (Number(rates.vfdInstall) || 0)) +
+      Math.round(vfdCount * (Number(rates.vfdSetup) || 0)) +
+      Math.round(project.wires.length * 2 * (Number(rates.wireEnd) || 0)) +
+      Math.round(Number(rates.panelPrep) || 0);
     const withMarkup = (equipCost + consCost + workCost) * (1 + (rates.markupPct || 0) / 100);
     const vatPct = Math.max(0, Number(settings?.vatPct) || 0);
     const grandTotal = withMarkup * (1 + vatPct / 100);

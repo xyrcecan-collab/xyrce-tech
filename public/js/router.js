@@ -28,16 +28,25 @@ export function getEnclosureLayout(enc) {
   const railWidthPx = modulesPerRow * MODULE_PX;
 
   const wallPad = 24;
+  const railOffsetsMm = Array.isArray(enc.railOffsetsMm)
+    ? enc.railOffsetsMm.map(v => Number(v) || 0)
+    : [];
+  const railY = (r) => topMarginPx + r * railPitchPx + (railOffsetsMm[r] || 0) * PX_PER_MM;
+
+  let maxRailBottom = 0;
+  for (let r = 0; r < rows; r++) {
+    maxRailBottom = Math.max(maxRailBottom, railY(r) + DEVICE_H_PX);
+  }
+
   const calcWidth = (wallPad + sideChannelPx) * 2 + railWidthPx;
   const calcHeight = rows > 0
-    ? topMarginPx + (rows - 1) * railPitchPx + DEVICE_H_PX + bottomMarginPx
+    ? Math.max(topMarginPx + DEVICE_H_PX, maxRailBottom) + bottomMarginPx
     : topMarginPx + bottomMarginPx + 180;
 
   const width = isShmp ? Math.max(calcWidth, (Number(enc.widthMm) || 500) * PX_PER_MM) : calcWidth;
   const height = isShmp ? Math.max(calcHeight, (Number(enc.heightMm) || 650) * PX_PER_MM) : calcHeight;
   const railX = Math.max(wallPad + sideChannelPx, Math.round((width - railWidthPx) / 2));
 
-  const railY = (r) => topMarginPx + r * railPitchPx;
   const topBarY = 34;
   const botBarY = height - 24 - CAB_BUS_H_PX;
   const plateX = 20;
@@ -54,9 +63,11 @@ export function getEnclosureLayout(enc) {
     sideChannelMm,
     sideChannelPx,
     topMarginPx,
+    effectiveTopMarginMm: Math.round(topMarginPx / PX_PER_MM),
     bottomMarginPx,
     railPitchPx,
     railWidthPx,
+    railOffsetsMm,
     wallPad,
     railX,
     width,
@@ -176,9 +187,12 @@ export function getTerminalPos(project, device, terminalId) {
   const bounds = getDeviceBounds(project, device);
   const x = bounds.x + bounds.w * term.offsetRatio;
   if (device.mountZone === 'plate') {
+    const yOff = Number(term.yOffsetPx) || 7;
     return {
       x,
-      y: term.side === 'top' ? bounds.y + 7 : bounds.y + bounds.h - 7,
+      y: term.side === 'top' ? bounds.y + yOff : bounds.y + bounds.h - yOff,
+      edgeY: term.side === 'top' ? bounds.y : bounds.y + bounds.h,
+      yOffsetPx: yOff,
       side: term.side,
       dir: term.side === 'top' ? -1 : 1,
       row: -99,
@@ -341,15 +355,82 @@ export function routeAllWires(project) {
     (project.busbars || []).map(b => `${b.railId ? `cr:${b.railId}` : `std:${b.row}`}:${b.side || 'top'}`)
   );
 
-  const vertDucts = layout.isShmp
-    ? (project.cableDucts || [])
-        .filter(d => d.orientation === 'v')
-        .map(d => {
-          const b = getDuctBounds(project, d);
-          return { id: d.id, cx: b.x + b.w / 2, wPx: b.w };
-        })
-        .sort((a, b) => a.cx - b.cx)
+  const activeDucts = (project.enclosure.showPerforatedDucts !== false && Array.isArray(project.cableDucts))
+    ? project.cableDucts
     : [];
+
+  const horizDucts = activeDucts
+    .filter(d => d.orientation !== 'v')
+    .map(d => {
+      const b = getDuctBounds(project, d);
+      return { id: d.id, x1: b.x, x2: b.x + b.w, y1: b.y, y2: b.y + b.h, cy: b.y + b.h / 2, hPx: b.h };
+    });
+
+  const vertDuctsAll = activeDucts
+    .filter(d => d.orientation === 'v')
+    .map(d => {
+      const b = getDuctBounds(project, d);
+      return { id: d.id, x1: b.x, x2: b.x + b.w, y1: b.y, y2: b.y + b.h, cx: b.x + b.w / 2, wPx: b.w };
+    })
+    .sort((a, b) => a.cx - b.cx);
+
+  const vertDucts = layout.isShmp ? vertDuctsAll : [];
+  const useDuctRouting = Boolean(project.enclosure.routeWiresInDucts) && (horizDucts.length > 0 || vertDuctsAll.length > 0);
+
+  const centeredLaneCounts = new Map();
+  function allocCenteredOffset(key, spanPx, step = 5) {
+    const idx = centeredLaneCounts.get(key) || 0;
+    centeredLaneCounts.set(key, idx + 1);
+    const usable = Math.max(6, spanPx - 14);
+    const maxSlots = Math.max(1, Math.floor(usable / step) + 1);
+    const k = idx % maxSlots;
+    const signed = k === 0 ? 0 : (k % 2 === 1 ? Math.ceil(k / 2) : -Math.ceil(k / 2));
+    return Math.max(-usable / 2, Math.min(usable / 2, signed * step));
+  }
+
+  function clampVal(v, lo, hi) {
+    return lo > hi ? (lo + hi) / 2 : Math.max(lo, Math.min(hi, v));
+  }
+
+  function findHorizDuctForTerminal(term, hDucts) {
+    let best = null;
+    let bestScore = Infinity;
+    for (const hd of hDucts) {
+      if (term.dir < 0 ? hd.cy >= term.y - 4 : hd.cy <= term.y + 4) continue;
+      const vertDist = Math.abs(hd.cy - term.y);
+      if (vertDist > 220) continue;
+      const horizGap = term.x < hd.x1 ? (hd.x1 - term.x) : (term.x > hd.x2 ? (term.x - hd.x2) : 0);
+      const coversX = horizGap <= 30;
+      if (!coversX && (horizGap > 120 || vertDist > 140)) continue;
+      const score = vertDist + (coversX ? 0 : 80 + horizGap * 0.5);
+      if (score < bestScore) {
+        bestScore = score;
+        best = hd;
+      }
+    }
+    return best;
+  }
+
+  function pickVertDuct(from, to, y1, y2, vDucts, ductSide) {
+    if (vDucts.length === 0) return null;
+    if (ductSide === 'left') return vDucts[0];
+    if (ductSide === 'right') return vDucts[vDucts.length - 1];
+    const minY = Math.min(y1, y2);
+    const maxY = Math.max(y1, y2);
+    let chosen = vDucts[0];
+    let bestScore = Infinity;
+    for (const vd of vDucts) {
+      let coverPenalty = 0;
+      if (minY < vd.y1 - 20) coverPenalty += (vd.y1 - minY) * 2;
+      if (maxY > vd.y2 + 20) coverPenalty += (maxY - vd.y2) * 2;
+      const score = Math.abs(from.x - vd.cx) + Math.abs(to.x - vd.cx) + coverPenalty;
+      if (score < bestScore) {
+        bestScore = score;
+        chosen = vd;
+      }
+    }
+    return chosen;
+  }
 
   const routed = [];
 
@@ -364,6 +445,7 @@ export function routeAllWires(project) {
 
     const manualOffset = Number(w.offset) || 0;
     const laneStep = 7;
+    const extraY = (term) => Math.max(0, (Number(term.yOffsetPx) || 7) - 7);
     const exitFor = (railKey, row, side, isPlate = false) => {
       if (isPlate) return 18;
       if (railKey === 'top' || railKey === 'bottom') return 14;
@@ -380,11 +462,139 @@ export function routeAllWires(project) {
        (from.row > to.row && from.side === 'top' && to.side === 'bottom'));
 
     const samePlateCorridor =
-      from.isPlate && to.isPlate && from.side === to.side && Math.abs(from.y - to.y) < 40;
+      from.isPlate && to.isPlate && from.side === to.side && Math.abs((from.edgeY ?? from.y) - (to.edgeY ?? to.y)) < 40;
 
-    if (samePlateCorridor) {
-      const laneIdx = allocRowLane(Math.round(from.y / 30), from.side);
-      const baseAnchor = from.side === 'top' ? Math.min(from.y, to.y) : Math.max(from.y, to.y);
+    if (useDuctRouting) {
+      const hdFrom = findHorizDuctForTerminal(from, horizDucts);
+      const hdTo = findHorizDuctForTerminal(to, horizDucts);
+      const autoSide = !w.ductSide || w.ductSide === 'auto';
+
+      if (hdFrom && hdTo && hdFrom.id === hdTo.id && autoSide) {
+        const yLane = clampVal(
+          hdFrom.cy + allocCenteredOffset(`hd:${hdFrom.id}`, hdFrom.hPx, 5) + manualOffset,
+          hdFrom.y1 + 6,
+          hdFrom.y2 - 6
+        );
+        rawPoints = [
+          { x: from.x, y: from.y },
+          { x: from.x, y: yLane },
+          { x: to.x,   y: yLane },
+          { x: to.x,   y: to.y }
+        ];
+      } else if (samePlateCorridor && !hdFrom && !hdTo && autoSide) {
+        const laneIdx = allocRowLane(Math.round((from.edgeY ?? from.y) / 30), from.side);
+        const baseAnchor = from.side === 'top'
+          ? Math.min(from.edgeY !== undefined ? from.edgeY + 7 : from.y, to.edgeY !== undefined ? to.edgeY + 7 : to.y)
+          : Math.max(from.edgeY !== undefined ? from.edgeY - 7 : from.y, to.edgeY !== undefined ? to.edgeY - 7 : to.y);
+        const corridorY = baseAnchor + from.dir * (18 + (laneIdx % 10) * laneStep + manualOffset);
+        rawPoints = [
+          { x: from.x, y: from.y },
+          { x: from.x, y: corridorY },
+          { x: to.x,   y: corridorY },
+          { x: to.x,   y: to.y }
+        ];
+      } else if (!from.isPlate && !to.isPlate && from.railKey === to.railKey && from.side === to.side && !hdFrom && autoSide) {
+        const laneIdx = allocRowLane(from.railKey, from.side);
+        const corridorY = from.y + from.dir * (baseExit + (laneIdx % 10) * laneStep + manualOffset);
+        rawPoints = [
+          { x: from.x, y: from.y },
+          { x: from.x, y: corridorY },
+          { x: to.x,   y: corridorY },
+          { x: to.x,   y: to.y }
+        ];
+      } else if (facingAdjacent && !hdFrom && !hdTo && autoSide) {
+        const topRow = Math.min(from.row, to.row);
+        const laneIdx = allocInterRowLane(topRow);
+        let topRailBottomY;
+        let botRailTopY;
+        if (topRow === -1) {
+          topRailBottomY = layout.topBarY + CAB_BUS_H_PX;
+          botRailTopY = busbarSides.has('0:top') ? layout.railY(0) - 24 : layout.railY(0);
+        } else if (topRow === layout.rows - 1) {
+          topRailBottomY = busbarSides.has(`${topRow}:bottom`)
+            ? layout.railY(topRow) + DEVICE_H_PX + 24
+            : layout.railY(topRow) + DEVICE_H_PX;
+          botRailTopY = layout.botBarY;
+        } else {
+          topRailBottomY = layout.railY(topRow) + DEVICE_H_PX;
+          botRailTopY = layout.railY(topRow + 1);
+        }
+        const gap = Math.max(28, botRailTopY - topRailBottomY);
+        const centerGapY = topRailBottomY + gap * 0.5;
+        const signedSlot = (laneIdx % 2 === 0 ? 1 : -1) * Math.ceil(laneIdx / 2);
+        const midY = Math.max(
+          topRailBottomY + 10,
+          Math.min(botRailTopY - 10, centerGapY + signedSlot * laneStep + manualOffset)
+        );
+        rawPoints = [
+          { x: from.x, y: from.y },
+          { x: from.x, y: midY },
+          { x: to.x,   y: midY },
+          { x: to.x,   y: to.y }
+        ];
+      } else {
+        const y1 = hdFrom
+          ? clampVal(
+              hdFrom.cy + allocCenteredOffset(`hd:${hdFrom.id}`, hdFrom.hPx, 5) + manualOffset,
+              hdFrom.y1 + 6,
+              hdFrom.y2 - 6
+            )
+          : from.y + from.dir * (
+              exitFor(from.railKey, from.row, from.side, from.isPlate) +
+              extraY(from) +
+              (allocRowLane(from.isPlate ? `p_${Math.round((from.edgeY ?? from.y) / 25)}` : from.railKey, from.side) % 10) * laneStep +
+              manualOffset
+            );
+        const y2 = hdTo
+          ? clampVal(
+              hdTo.cy + allocCenteredOffset(`hd:${hdTo.id}`, hdTo.hPx, 5) + manualOffset,
+              hdTo.y1 + 6,
+              hdTo.y2 - 6
+            )
+          : to.y + to.dir * (
+              exitFor(to.railKey, to.row, to.side, to.isPlate) +
+              extraY(to) +
+              (allocRowLane(to.isPlate ? `p_${Math.round((to.edgeY ?? to.y) / 25)}` : to.railKey, to.side) % 10) * laneStep +
+              manualOffset
+            );
+
+        let ductX;
+        const vd = pickVertDuct(from, to, y1, y2, vertDuctsAll, w.ductSide);
+        if (vd) {
+          ductX = clampVal(
+            vd.cx + allocCenteredOffset(`vd:${vd.id}`, vd.wPx, 5),
+            vd.x1 + 6,
+            vd.x2 - 6
+          );
+        } else {
+          let ductSide = w.ductSide;
+          if (!ductSide || ductSide === 'auto') {
+            const distLeft = Math.abs(from.x - layout.leftDuctBaseX) + Math.abs(to.x - layout.leftDuctBaseX);
+            const distRight = Math.abs(from.x - layout.rightDuctBaseX) + Math.abs(to.x - layout.rightDuctBaseX);
+            ductSide = distLeft <= distRight ? 'left' : 'right';
+          }
+          const ductLane = allocDuctLane(ductSide);
+          const maxDuctSpread = Math.max(12, layout.sideChannelPx - 28);
+          const ductShift = (ductLane * laneStep) % maxDuctSpread;
+          ductX = ductSide === 'left'
+            ? layout.leftDuctBaseX - ductShift
+            : layout.rightDuctBaseX + ductShift;
+        }
+
+        rawPoints = [
+          { x: from.x, y: from.y },
+          { x: from.x, y: y1 },
+          { x: ductX,  y: y1 },
+          { x: ductX,  y: y2 },
+          { x: to.x,   y: y2 },
+          { x: to.x,   y: to.y }
+        ];
+      }
+    } else if (samePlateCorridor) {
+      const laneIdx = allocRowLane(Math.round((from.edgeY ?? from.y) / 30), from.side);
+      const baseAnchor = from.side === 'top'
+        ? Math.min(from.edgeY !== undefined ? from.edgeY + 7 : from.y, to.edgeY !== undefined ? to.edgeY + 7 : to.y)
+        : Math.max(from.edgeY !== undefined ? from.edgeY - 7 : from.y, to.edgeY !== undefined ? to.edgeY - 7 : to.y);
       const corridorY = baseAnchor + from.dir * (18 + (laneIdx % 10) * laneStep + manualOffset);
       rawPoints = [
         { x: from.x, y: from.y },
@@ -474,11 +684,11 @@ export function routeAllWires(project) {
           : layout.rightDuctBaseX + ductShift;
       }
 
-      const laneFrom = allocRowLane(from.isPlate ? `p_${Math.round(from.y / 25)}` : from.railKey, from.side);
-      const laneTo = allocRowLane(to.isPlate ? `p_${Math.round(to.y / 25)}` : to.railKey, to.side);
+      const laneFrom = allocRowLane(from.isPlate ? `p_${Math.round((from.edgeY ?? from.y) / 25)}` : from.railKey, from.side);
+      const laneTo = allocRowLane(to.isPlate ? `p_${Math.round((to.edgeY ?? to.y) / 25)}` : to.railKey, to.side);
 
-      const y1 = from.y + from.dir * (exitFor(from.railKey, from.row, from.side, from.isPlate) + (laneFrom % 10) * laneStep + manualOffset);
-      const y2 = to.y + to.dir * (exitFor(to.railKey, to.row, to.side, to.isPlate) + (laneTo % 10) * laneStep + manualOffset);
+      const y1 = from.y + from.dir * (exitFor(from.railKey, from.row, from.side, from.isPlate) + extraY(from) + (laneFrom % 10) * laneStep + manualOffset);
+      const y2 = to.y + to.dir * (exitFor(to.railKey, to.row, to.side, to.isPlate) + extraY(to) + (laneTo % 10) * laneStep + manualOffset);
 
       rawPoints = [
         { x: from.x, y: from.y },

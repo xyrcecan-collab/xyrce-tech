@@ -1,4 +1,4 @@
-import { CATALOG, DEFAULT_RATES, DUCT_CATALOG, makeCabinetBusTerminals } from './catalog.js';
+import { CATALOG, DEFAULT_RATES, DEFAULT_VFD_IO, DUCT_CATALOG, buildVfdTerminals, makeCabinetBusTerminals } from './catalog.js';
 import { DEVICE_H_MM, DEVICE_H_PX, MODULE_MM, PX_PER_MM, getAllRails, getEnclosureLayout, getRailGeom } from './router.js';
 import { DEFAULT_SETTINGS } from './settings.js';
 import { TEMPLATES } from './templates.js';
@@ -40,6 +40,7 @@ class AppStore {
         selectedBusbarId: null,
         selectedAnnotationId: null,
         selectedRailId: null,
+        selectedStdRow: null,
         selectedDuctId: null,
         pendingWireStart: null, // { deviceId, terminalId }
         pendingBusbarStart: null, // { deviceId }
@@ -118,6 +119,7 @@ class AppStore {
     this.state.ui.selectedBusbarId = null;
     this.state.ui.selectedAnnotationId = null;
     this.state.ui.selectedRailId = null;
+    this.state.ui.selectedStdRow = null;
     this.state.ui.selectedDuctId = null;
     this.state.ui.pendingWireStart = null;
     this.state.dirty = true;
@@ -134,6 +136,7 @@ class AppStore {
     this.state.ui.selectedBusbarId = null;
     this.state.ui.selectedAnnotationId = null;
     this.state.ui.selectedRailId = null;
+    this.state.ui.selectedStdRow = null;
     this.state.ui.selectedDuctId = null;
     this.state.dirty = true;
     this.emit();
@@ -192,6 +195,7 @@ class AppStore {
     this.state.ui.selectedBusbarId = null;
     this.state.ui.selectedAnnotationId = null;
     this.state.ui.selectedRailId = null;
+    this.state.ui.selectedStdRow = null;
     this.state.ui.selectedDuctId = null;
     this.emit();
   }
@@ -202,6 +206,7 @@ class AppStore {
     this.state.ui.selectedBusbarId = null;
     this.state.ui.selectedAnnotationId = null;
     this.state.ui.selectedRailId = null;
+    this.state.ui.selectedStdRow = null;
     this.state.ui.selectedDuctId = null;
     this.emit();
   }
@@ -212,6 +217,7 @@ class AppStore {
     this.state.ui.selectedWireId = null;
     this.state.ui.selectedAnnotationId = null;
     this.state.ui.selectedRailId = null;
+    this.state.ui.selectedStdRow = null;
     this.state.ui.selectedDuctId = null;
     this.emit();
   }
@@ -222,12 +228,25 @@ class AppStore {
     this.state.ui.selectedWireId = null;
     this.state.ui.selectedBusbarId = null;
     this.state.ui.selectedRailId = null;
+    this.state.ui.selectedStdRow = null;
     this.state.ui.selectedDuctId = null;
     this.emit();
   }
 
   selectRail(id) {
     this.state.ui.selectedRailId = id;
+    this.state.ui.selectedStdRow = null;
+    this.state.ui.selectedDuctId = null;
+    this.state.ui.selectedDeviceIds = [];
+    this.state.ui.selectedWireId = null;
+    this.state.ui.selectedBusbarId = null;
+    this.state.ui.selectedAnnotationId = null;
+    this.emit();
+  }
+
+  selectStdRail(row) {
+    this.state.ui.selectedStdRow = Number(row);
+    this.state.ui.selectedRailId = null;
     this.state.ui.selectedDuctId = null;
     this.state.ui.selectedDeviceIds = [];
     this.state.ui.selectedWireId = null;
@@ -239,6 +258,7 @@ class AppStore {
   selectDuct(id) {
     this.state.ui.selectedDuctId = id;
     this.state.ui.selectedRailId = null;
+    this.state.ui.selectedStdRow = null;
     this.state.ui.selectedDeviceIds = [];
     this.state.ui.selectedWireId = null;
     this.state.ui.selectedBusbarId = null;
@@ -252,6 +272,7 @@ class AppStore {
     this.state.ui.selectedBusbarId = null;
     this.state.ui.selectedAnnotationId = null;
     this.state.ui.selectedRailId = null;
+    this.state.ui.selectedStdRow = null;
     this.state.ui.selectedDuctId = null;
     this.state.ui.pendingWireStart = null;
     this.state.ui.pendingBusbarStart = null;
@@ -545,6 +566,8 @@ class AppStore {
       ratedAmps: item.ratedAmps ?? null,
       poles: item.poles || 1,
       price: Number(item.price) || 0,
+      vfdIoConfig: item.vfdIoConfig ? deepClone(item.vfdIoConfig) : null,
+      vfdIncludeBrake: item.vfdIncludeBrake ?? null,
       terminals: terms,
       row: pos.row,
       slot: pos.slot,
@@ -559,6 +582,7 @@ class AppStore {
     this.state.ui.selectedWireId = null;
     this.state.ui.selectedBusbarId = null;
     this.state.ui.selectedRailId = null;
+    this.state.ui.selectedStdRow = null;
     this.state.ui.selectedDuctId = null;
     this.emit();
     return device;
@@ -690,6 +714,39 @@ class AppStore {
       dev.modules = Number((Number(patch.widthMm) / MODULE_MM).toFixed(4));
     }
     this.emit();
+  }
+
+  updateVfdIoConfig(deviceId, patch) {
+    const dev = this.state.project.devices.find(d => d.id === deviceId);
+    if (!dev || dev.visualType !== 'vfd') return false;
+    this._pushHistory();
+    const raw = { ...DEFAULT_VFD_IO, ...(dev.vfdIoConfig || {}), ...patch };
+    const nextCfg = {
+      diCount: Math.max(0, Math.min(6, Math.round(Number(raw.diCount) || 0))),
+      hasCom: Boolean(raw.hasCom),
+      has24v: Boolean(raw.has24v),
+      aiCount: Math.max(0, Math.min(2, Math.round(Number(raw.aiCount) || 0))),
+      hasRs485: Boolean(raw.hasRs485),
+      doCount: Math.max(0, Math.min(2, Math.round(Number(raw.doCount) || 0))),
+      aoCount: Math.max(0, Math.min(2, Math.round(Number(raw.aoCount) || 0))),
+      relayCount: Math.max(0, Math.min(2, Math.round(Number(raw.relayCount) || 0)))
+    };
+    const is1P = Number(dev.poles) === 1;
+    const includeBrake = dev.vfdIncludeBrake !== null && dev.vfdIncludeBrake !== undefined
+      ? Boolean(dev.vfdIncludeBrake)
+      : (!is1P && (Number(dev.widthMm) || 100) >= 100);
+
+    dev.vfdIoConfig = nextCfg;
+    dev.terminals = buildVfdTerminals({ is1P, includeBrake, ioConfig: nextCfg });
+
+    const validTermIds = new Set(dev.terminals.map(t => t.id));
+    this.state.project.wires = this.state.project.wires.filter(w => {
+      if (w.fromDeviceId === dev.id && !validTermIds.has(w.fromTerminalId)) return false;
+      if (w.toDeviceId === dev.id && !validTermIds.has(w.toTerminalId)) return false;
+      return true;
+    });
+    this.emit();
+    return true;
   }
 
   duplicateDevice(deviceId) {
@@ -856,6 +913,7 @@ class AppStore {
     this.state.ui.selectedWireId = null;
     this.state.ui.selectedAnnotationId = null;
     this.state.ui.selectedRailId = null;
+    this.state.ui.selectedStdRow = null;
     this.state.ui.selectedDuctId = null;
     this.emit();
     return busbar;
@@ -1059,6 +1117,7 @@ class AppStore {
     };
     this.state.project.dinRails.push(rail);
     this.state.ui.selectedRailId = rail.id;
+    this.state.ui.selectedStdRow = null;
     this.state.ui.selectedDuctId = null;
     this.state.ui.selectedDeviceIds = [];
     this.state.ui.selectedWireId = null;
@@ -1270,6 +1329,7 @@ class AppStore {
     this.state.project.cableDucts.push(duct);
     this.state.ui.selectedDuctId = duct.id;
     this.state.ui.selectedRailId = null;
+    this.state.ui.selectedStdRow = null;
     this.state.ui.selectedDeviceIds = [];
     this.state.ui.selectedWireId = null;
     this.state.ui.selectedBusbarId = null;
@@ -1402,6 +1462,188 @@ class AppStore {
     this.emit();
   }
 
+  _ensureShmpHeightForRails() {
+    const enc = this.state.project.enclosure;
+    if (enc.enclosureType !== 'shmp') return;
+    const layout = getEnclosureLayout(enc);
+    const neededMm = Math.ceil((layout.height / PX_PER_MM) / 10) * 10;
+    if (neededMm > (Number(enc.heightMm) || 650)) {
+      enc.heightMm = neededMm;
+    }
+  }
+
+  _normalizeRailOffsets(offsets, layout) {
+    const minGapPx = DEVICE_H_PX + 20;
+    for (let k = 1; k < layout.rows; k++) {
+      const prevY = layout.topMarginPx + (k - 1) * layout.railPitchPx + offsets[k - 1] * PX_PER_MM;
+      const curY = layout.topMarginPx + k * layout.railPitchPx + offsets[k] * PX_PER_MM;
+      if (curY < prevY + minGapPx) {
+        const reqY = prevY + minGapPx;
+        offsets[k] = Math.ceil((reqY - (layout.topMarginPx + k * layout.railPitchPx)) / PX_PER_MM / 5) * 5;
+      }
+    }
+    return offsets;
+  }
+
+  moveStdRail(row, deltaMm, { cascade = true } = {}) {
+    const enc = this.state.project.enclosure;
+    const layout = getEnclosureLayout(enc);
+    if (row < 0 || row >= layout.rows) return false;
+
+    const stepDeltaMm = Math.round(Number(deltaMm) / 5) * 5;
+    if (stepDeltaMm === 0) return false;
+
+    const minGapPx = DEVICE_H_PX + 20;
+    const minY = row === 0 ? 110 : layout.railY(row - 1) + minGapPx;
+    const curY = layout.railY(row);
+    const targetY = Math.max(minY, curY + stepDeltaMm * PX_PER_MM);
+    const newOffMm = Math.round((targetY - (layout.topMarginPx + row * layout.railPitchPx)) / PX_PER_MM / 5) * 5;
+
+    const prevOffsets = Array.from({ length: layout.rows }, (_, i) => Number(enc.railOffsetsMm?.[i]) || 0);
+    const nextOffsets = [...prevOffsets];
+    nextOffsets[row] = newOffMm;
+
+    if (cascade) {
+      for (let k = row + 1; k < layout.rows; k++) {
+        const prevY = layout.topMarginPx + (k - 1) * layout.railPitchPx + nextOffsets[k - 1] * PX_PER_MM;
+        const curKY = layout.topMarginPx + k * layout.railPitchPx + nextOffsets[k] * PX_PER_MM;
+        if (curKY < prevY + minGapPx) {
+          const reqY = prevY + minGapPx;
+          nextOffsets[k] = Math.ceil((reqY - (layout.topMarginPx + k * layout.railPitchPx)) / PX_PER_MM / 5) * 5;
+        }
+      }
+    }
+
+    const changed = nextOffsets.some((v, i) => v !== prevOffsets[i]);
+    if (!changed) return false;
+
+    this._pushHistory();
+    enc.railOffsetsMm = nextOffsets;
+    this._ensureShmpHeightForRails();
+    this.emit();
+    return true;
+  }
+
+  shiftStdRailsFrom(startRow, deltaMm) {
+    const enc = this.state.project.enclosure;
+    const layout = getEnclosureLayout(enc);
+    if (startRow < 0 || startRow >= layout.rows) return false;
+
+    const stepDeltaMm = Math.round(Number(deltaMm) / 5) * 5;
+    if (stepDeltaMm === 0) return false;
+
+    const minGapPx = DEVICE_H_PX + 20;
+    const minY = startRow === 0 ? 110 : layout.railY(startRow - 1) + minGapPx;
+    const curY = layout.railY(startRow);
+    const clampedTargetY = Math.max(minY, curY + stepDeltaMm * PX_PER_MM);
+    const appliedDeltaMm = Math.round(((clampedTargetY - curY) / PX_PER_MM) / 5) * 5;
+    if (appliedDeltaMm === 0) return false;
+
+    const prevOffsets = Array.from({ length: layout.rows }, (_, i) => Number(enc.railOffsetsMm?.[i]) || 0);
+    const nextOffsets = [...prevOffsets];
+    for (let k = startRow; k < layout.rows; k++) {
+      nextOffsets[k] = prevOffsets[k] + appliedDeltaMm;
+    }
+    this._normalizeRailOffsets(nextOffsets, layout);
+
+    const changed = nextOffsets.some((v, i) => v !== prevOffsets[i]);
+    if (!changed) return false;
+
+    this._pushHistory();
+    enc.railOffsetsMm = nextOffsets;
+    this._ensureShmpHeightForRails();
+    this.emit();
+    return true;
+  }
+
+  shiftAllRails(deltaMm) {
+    const step = Math.round(Number(deltaMm) / 5) * 5;
+    if (step === 0) return false;
+
+    const enc = this.state.project.enclosure;
+    const layout = getEnclosureLayout(enc);
+    const curTopMm = Math.max(67, Number(enc.topMarginMm) || 67);
+    const nextTopMm = Math.max(67, Math.min(400, curTopMm + step));
+    const appliedDelta = nextTopMm - curTopMm;
+
+    if (appliedDelta === 0) {
+      if (step < 0 && Array.isArray(enc.railOffsetsMm) && enc.railOffsetsMm.some(v => (Number(v) || 0) > 0)) {
+        const prevOffsets = Array.from({ length: layout.rows }, (_, i) => Number(enc.railOffsetsMm?.[i]) || 0);
+        const nextOffsets = prevOffsets.map(v => Math.max(0, v + step));
+        this._normalizeRailOffsets(nextOffsets, layout);
+        if (nextOffsets.some((v, i) => v !== prevOffsets[i])) {
+          this._pushHistory();
+          enc.railOffsetsMm = nextOffsets;
+          this.emit();
+          return true;
+        }
+      }
+      return false;
+    }
+
+    this._pushHistory();
+    enc.topMarginMm = nextTopMm;
+    for (const r of (this.state.project.dinRails || [])) {
+      r.yMm = Math.max(0, Math.round(((Number(r.yMm) || 0) + appliedDelta) / 5) * 5);
+    }
+    this._ensureShmpHeightForRails();
+    const updatedLayout = getEnclosureLayout(enc);
+    const maxH = updatedLayout.plateH / PX_PER_MM;
+    for (const r of (this.state.project.dinRails || [])) {
+      r.yMm = Math.max(0, Math.min(Math.max(0, maxH - DEVICE_H_MM), Number(r.yMm) || 20));
+    }
+    this.emit();
+    return true;
+  }
+
+  resetStdRailOffsets(row = null) {
+    const enc = this.state.project.enclosure;
+    const layout = getEnclosureLayout(enc);
+    this._pushHistory();
+    if (row === null || row === undefined) {
+      enc.railOffsetsMm = [];
+      enc.topMarginMm = 52;
+    } else if (Array.isArray(enc.railOffsetsMm)) {
+      const nextOffsets = Array.from({ length: layout.rows }, (_, i) => Number(enc.railOffsetsMm?.[i]) || 0);
+      if (row >= 0 && row < nextOffsets.length) {
+        nextOffsets[row] = 0;
+        this._normalizeRailOffsets(nextOffsets, layout);
+        enc.railOffsetsMm = nextOffsets;
+      }
+    }
+    this.emit();
+  }
+
+  autoRouteWiresInDucts({ toggle = false } = {}) {
+    const enc = this.state.project.enclosure;
+    const ducts = this.state.project.cableDucts || [];
+    const hasDucts = enc.showPerforatedDucts !== false && ducts.length > 0;
+    if (!hasDucts) {
+      return { ok: false, reason: 'no_ducts' };
+    }
+
+    const wires = this.state.project.wires || [];
+    const hasManualOverrides = wires.some(
+      w => (w.ductSide && w.ductSide !== 'auto') || (Number(w.offset) || 0) !== 0
+    );
+
+    if (toggle && enc.routeWiresInDucts && !hasManualOverrides) {
+      this._pushHistory();
+      enc.routeWiresInDucts = false;
+      this.emit();
+      return { ok: true, enabled: false };
+    }
+
+    this._pushHistory();
+    enc.routeWiresInDucts = true;
+    for (const w of wires) {
+      w.ductSide = 'auto';
+      w.offset = 0;
+    }
+    this.emit();
+    return { ok: true, enabled: true, wireCount: wires.length };
+  }
+
   updateProjectMeta(patch) {
     this._pushHistory();
     Object.assign(this.state.project, patch);
@@ -1416,6 +1658,13 @@ class AppStore {
     const layout = getEnclosureLayout(enc);
     const maxW = layout.plateW / PX_PER_MM;
     const maxH = layout.plateH / PX_PER_MM;
+
+    if (Array.isArray(enc.railOffsetsMm) && enc.railOffsetsMm.length > layout.rows) {
+      enc.railOffsetsMm = enc.railOffsetsMm.slice(0, layout.rows);
+    }
+    if (this.state.ui.selectedStdRow !== null && this.state.ui.selectedStdRow >= layout.rows) {
+      this.state.ui.selectedStdRow = null;
+    }
 
     for (const r of (this.state.project.dinRails || [])) {
       const rw = (Number(r.modules) || 12) * MODULE_MM;
@@ -1470,8 +1719,7 @@ class AppStore {
 
   updateRates(patch) {
     this._pushHistory();
-    if (!this.state.project.rates) this.state.project.rates = { ...DEFAULT_RATES };
-    Object.assign(this.state.project.rates, patch);
+    this.state.project.rates = { ...DEFAULT_RATES, ...(this.state.project.rates || {}), ...patch };
     this.emit();
   }
 

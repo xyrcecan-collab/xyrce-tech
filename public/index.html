@@ -1,0 +1,282 @@
+<!DOCTYPE html>
+<html lang="ru" data-theme="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Xyrce Tech — Редактор электрощитов и автоматики</title>
+  <link rel="stylesheet" href="/css/styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand-block">
+      <div class="logo-mark">XT</div>
+      <div>
+        <div class="brand-title">Xyrce Tech</div>
+      </div>
+      <input id="project-name-input" class="project-name-input" value="Квартирный щит 1Ф (24M)" title="Название проекта">
+    </div>
+
+    <nav class="main-nav">
+      <button class="nav-tab active" data-tab="layout">Компоновка и схема</button>
+      <button class="nav-tab" data-tab="bom">Спецификация и смета</button>
+      <button class="nav-tab" data-tab="journal">Кабельный журнал</button>
+      <button class="nav-tab" data-tab="stickers">Маркировка и печать</button>
+    </nav>
+
+    <div class="topbar-actions">
+      <button class="btn btn-sm" id="btn-undo" title="Отменить (Ctrl+Z)">↶</button>
+      <button class="btn btn-sm" id="btn-redo" title="Повторить (Ctrl+Y)">↷</button>
+      <button class="btn btn-sm" id="btn-projects">Проекты</button>
+      <button class="btn btn-sm" id="btn-settings" title="Настройки валюты, расчётов и печати">⚙ Настройки</button>
+      <button class="btn btn-sm btn-primary" id="btn-save">Сохранить <span class="dirty-dot" id="save-dirty-dot" style="display:none"></span></button>
+      <button class="btn btn-sm" id="btn-theme" title="Переключить тему">☀</button>
+    </div>
+  </header>
+
+  <main id="workspace-view" class="workspace">
+    <aside id="left-panel" class="left-panel"></aside>
+
+    <section class="center-stage">
+      <div class="cad-subbar">
+        <div class="tool-group">
+          <button class="tool-btn active" data-tool="select" title="Выбор и перемещение (V)">Выбор (V)</button>
+          <button class="tool-btn" data-tool="wire" title="Проложить провод между клеммами (W)">Провод (W)</button>
+          <button class="tool-btn" data-tool="busbar" title="Установить соединительную шину-гребёнку (B)">Шина 3Ф/1Ф (B)</button>
+          <button class="tool-btn shmp-only-tool" data-tool="place_rail" style="display:none;" title="Установить DIN-рейку на панель ЩМП (R)">+ DIN-рейка (R)</button>
+          <button class="tool-btn shmp-only-tool" data-tool="place_duct" style="display:none;" title="Установить перфорированный кабель-канал (K)">+ Перфокороб (K)</button>
+          <button class="tool-btn" data-tool="note" title="Добавить заметку (T)">Заметка (T)</button>
+        </div>
+
+        <div class="tool-group">
+          <div id="wire-quick-bar" class="tool-group">
+            <span class="muted" style="font-size:11px;">Цепь:</span>
+            <select id="quick-net-sel" class="input input-sm" style="width:105px;"></select>
+            <select id="quick-sec-sel" class="input input-sm" style="width:74px;"></select>
+          </div>
+          <div id="busbar-quick-bar" class="tool-group" style="display:none;">
+            <span class="muted" style="font-size:11px;">Шина:</span>
+            <select id="quick-busbar-poles" class="input input-sm" style="width:118px;">
+              <option value="3">3Ф (L1-L2-L3)</option>
+              <option value="1">1Ф (L)</option>
+              <option value="2">2P (L+N)</option>
+              <option value="4">4P (3Ф+N)</option>
+            </select>
+            <select id="quick-busbar-side" class="input input-sm" style="width:88px;">
+              <option value="top">Сверху</option>
+              <option value="bottom">Снизу</option>
+            </select>
+          </div>
+          <div id="rail-quick-bar" class="tool-group" style="display:none;">
+            <span class="muted" style="font-size:11px;">DIN-рейка:</span>
+            <select id="quick-rail-modules" class="input input-sm" style="width:115px;">
+              <option value="4">4M (70 мм)</option>
+              <option value="6">6M (105 мм)</option>
+              <option value="8">8M (140 мм)</option>
+              <option value="10">10M (175 мм)</option>
+              <option value="12" selected>12M (210 мм)</option>
+              <option value="14">14M (245 мм)</option>
+              <option value="18">18M (315 мм)</option>
+              <option value="24">24M (420 мм)</option>
+            </select>
+          </div>
+          <div id="duct-quick-bar" class="tool-group" style="display:none;">
+            <span class="muted" style="font-size:11px;">Короб:</span>
+            <select id="quick-duct-model" class="input input-sm" style="width:155px;"></select>
+            <select id="quick-duct-orient" class="input input-sm" style="width:82px;">
+              <option value="h">Гориз.</option>
+              <option value="v">Верт.</option>
+            </select>
+            <input id="quick-duct-len" class="input input-sm" type="number" min="40" max="1200" step="10" value="350" style="width:68px;" title="Длина по умолчанию, мм">
+            <span class="muted" style="font-size:11px;">мм</span>
+          </div>
+          <button class="tool-btn" id="btn-plastron-toggle" title="Показать/скрыть лицевой пластрон">Пластрон</button>
+          <button class="tool-btn" id="btn-fit" title="Вписать щит в экран (F)">Экран (F)</button>
+          <span id="zoom-label" class="badge">100%</span>
+        </div>
+      </div>
+
+      <div id="canvas-container" class="canvas-wrap">
+        <div id="status-pill" class="status-pill"></div>
+      </div>
+    </section>
+
+    <aside id="right-panel" class="right-panel"></aside>
+  </main>
+
+  <section id="doc-view" class="doc-main" style="display:none;"></section>
+
+  <!-- Projects Modal -->
+  <div id="projects-modal" class="modal-backdrop">
+    <div class="modal">
+      <div class="modal-head">
+        <h3>Проекты электрощитов</h3>
+        <button class="btn btn-sm btn-ghost" data-close-modal>✕</button>
+      </div>
+      <div id="projects-modal-body" class="modal-body"></div>
+      <div class="modal-foot">
+        <button class="btn" data-close-modal>Закрыть</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Custom Device Modal -->
+  <div id="custom-modal" class="modal-backdrop">
+    <div class="modal">
+      <div class="modal-head">
+        <h3>Создать свой аппарат в каталог</h3>
+        <button class="btn btn-sm btn-ghost" data-close-modal>✕</button>
+      </div>
+      <form id="custom-dev-form">
+        <div class="modal-body">
+          <div class="field-grid-2">
+            <label class="field"><span>Название *</span><input class="input" name="name" required placeholder="Реле времени ТЭ-15"></label>
+            <label class="field"><span>Кратко на шильдике</span><input class="input" name="shortLabel" placeholder="ТЭ-15"></label>
+          </div>
+          <div class="field-grid-3">
+            <label class="field"><span>Бренд</span><input class="input" name="brand" value="IEK"></label>
+            <label class="field"><span>Модель</span><input class="input" name="model" value="Custom-1"></label>
+            <label class="field"><span>Артикул</span><input class="input" name="article" placeholder="ART-001"></label>
+          </div>
+          <div class="field-grid-3">
+            <label class="field"><span>Ширина (модулей M)</span><input class="input" type="number" step="0.5" min="0.5" max="12" name="modules" value="2"></label>
+            <label class="field"><span>Номинал</span><input class="input" name="rating" placeholder="16A 230V"></label>
+            <label class="field"><span id="custom-price-lbl">Цена, ₽</span><input class="input" type="number" min="0" name="price" value="1500"></label>
+          </div>
+          <div class="field-grid-3">
+            <label class="field"><span>Категория</span>
+              <select class="input" name="category">
+                <option value="smart">Автоматика / ПЛК</option>
+                <option value="relay">Реле и контакторы</option>
+                <option value="mcb">Автоматы</option>
+                <option value="rcd">УЗО и Диф</option>
+                <option value="dist">Шины и кросс-модули</option>
+                <option value="terminals">Клеммы проходные</option>
+                <option value="power">БП и ввод</option>
+                <option value="meter">Учёт и приборы</option>
+              </select>
+            </label>
+            <label class="field"><span>Внешний вид</span>
+              <select class="input" name="visualType">
+                <option value="relay_module">Модуль автоматики</option>
+                <option value="mcb">Автомат</option>
+                <option value="contactor">Контактор / Реле</option>
+                <option value="psu">Блок питания</option>
+                <option value="plc">Контроллер ПЛК</option>
+              </select>
+            </label>
+            <label class="field"><span>Префикс (QF, KV...)</span><input class="input" name="prefix" value="A"></label>
+          </div>
+        </div>
+        <div class="modal-foot">
+          <button type="button" class="btn" data-close-modal>Отмена</button>
+          <button type="submit" class="btn btn-primary">Добавить в каталог</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Settings Modal -->
+  <div id="settings-modal" class="modal-backdrop">
+    <div class="modal" style="width:min(680px,95vw);">
+      <div class="modal-head">
+        <h3>Настройки сервиса и валюты</h3>
+        <button class="btn btn-sm btn-ghost" data-close-modal>✕</button>
+      </div>
+      <form id="settings-form">
+        <div class="modal-body">
+          <div class="panel-group">
+            <div class="group-title">Валюта и смета</div>
+            <div class="field-grid-2">
+              <label class="field"><span>Валюта отображения</span>
+                <select class="input" id="set-currency" name="currency"></select>
+              </label>
+              <label class="field" id="set-custom-sym-wrap" style="display:none;"><span>Символ своей валюты</span>
+                <input class="input" id="set-custom-sym" name="customCurrencySymbol" maxlength="8" placeholder="¤">
+              </label>
+            </div>
+            <div class="field-grid-3">
+              <label class="field"><span>Курс (за 1 ₽)</span>
+                <div style="display:flex; gap:4px;">
+                  <input class="input" type="number" step="any" min="0.0001" id="set-currency-rate" name="currencyRate">
+                  <button type="button" class="btn btn-sm btn-secondary" id="btn-reset-rate" title="Подставить курс по умолчанию">↺</button>
+                </div>
+              </label>
+              <label class="field"><span>Запас провода, %</span>
+                <input class="input" type="number" min="0" max="100" step="1" id="set-wire-reserve" name="wireReservePct">
+              </label>
+              <label class="field"><span>НДС / Налог, %</span>
+                <input class="input" type="number" min="0" max="50" step="1" id="set-vat-pct" name="vatPct">
+              </label>
+            </div>
+            <label class="check-row"><input type="checkbox" id="set-auto-convert" name="autoConvertPrices"><span>Автоматически пересчитывать базовые цены каталога по курсу</span></label>
+          </div>
+
+          <div class="panel-group">
+            <div class="group-title">Электротехника, DRC и редактор</div>
+            <div class="field-grid-2">
+              <label class="field"><span>Номинальное напряжение (1Ф)</span>
+                <select class="input" id="set-voltage" name="nominalVoltage">
+                  <option value="220">220 В</option>
+                  <option value="230">230 В (ГОСТ)</option>
+                  <option value="240">240 В</option>
+                </select>
+              </label>
+              <label class="field"><span>Шаг привязки на DIN-рейке</span>
+                <select class="input" id="set-snap-step" name="snapStep">
+                  <option value="0.5">0.5M (полмодуля)</option>
+                  <option value="1">1M (целый модуль)</option>
+                </select>
+              </label>
+            </div>
+            <div class="field-grid-2">
+              <label class="field"><span>Мин. запас места в щите, %</span>
+                <input class="input" type="number" min="0" max="50" step="1" id="set-min-reserve" name="minReservePct">
+              </label>
+              <label class="field"><span>Макс. перекос фаз (DRC), %</span>
+                <input class="input" type="number" min="5" max="100" step="5" id="set-max-imbalance" name="maxPhaseImbalancePct">
+              </label>
+            </div>
+            <label class="check-row"><input type="checkbox" id="set-auto-infer" name="autoInferNet"><span>Автоопределение цепи (L/N/PE/+24V) при клике на клемму</span></label>
+            <label class="check-row"><input type="checkbox" id="set-auto-save" name="autoSave"><span>Автосохранение проекта на диск после изменений</span></label>
+          </div>
+
+          <div class="panel-group" style="margin-bottom:0; padding-bottom:0; border-bottom:none;">
+            <div class="group-title">Оформление и реквизиты (штамп чертежа)</div>
+            <div class="field-grid-2">
+              <label class="field"><span>Тема интерфейса</span>
+                <select class="input" id="set-theme" name="theme">
+                  <option value="dark">Тёмная (CAD Dark)</option>
+                  <option value="light">Светлая (Light)</option>
+                </select>
+              </label>
+              <label class="field"><span>Организация / Сборщик</span>
+                <input class="input" id="set-company" name="companyName" placeholder="Xyrce Tech">
+              </label>
+            </div>
+            <div class="field-grid-2">
+              <label class="field"><span>Инженер / Автор</span>
+                <input class="input" id="set-engineer" name="engineerName" placeholder="Иванов И.И.">
+              </label>
+              <label class="field"><span>Телефон / Сайт</span>
+                <input class="input" id="set-contact" name="companyContact" placeholder="+7 ...">
+              </label>
+            </div>
+          </div>
+        </div>
+        <div class="modal-foot" style="justify-content:space-between;">
+          <button type="button" class="btn btn-secondary" id="btn-reset-settings">Сбросить по умолчанию</button>
+          <div style="display:flex; gap:8px;">
+            <button type="button" class="btn" data-close-modal>Отмена</button>
+            <button type="submit" class="btn btn-primary">Применить и сохранить</button>
+          </div>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <input type="file" id="csv-file-input" accept=".csv,.txt" style="display:none">
+  <input type="file" id="json-import-input" accept=".json" style="display:none">
+
+  <script type="module" src="/js/app.js"></script>
+</body>
+</html>

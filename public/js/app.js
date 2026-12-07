@@ -89,9 +89,21 @@ function populateQuickWireBar() {
 
 function updateStatusPill(state) {
   const { ui, serverOnline, lastSavedAt } = state;
+  const srvText = serverOnline
+    ? (lastSavedAt ? `Сохранено в ${lastSavedAt}` : 'Сервер активен')
+    : 'Автономный режим (localStorage)';
+
+  els.statusPill.classList.toggle('status-pill-warn', ui.statusNotice?.kind === 'warn');
+  els.statusPill.classList.toggle('status-pill-success', ui.statusNotice?.kind === 'success');
+
+  if (ui.statusNotice?.text) {
+    els.statusPill.innerHTML = `<span>${escXml(ui.statusNotice.text)}</span><span>•</span><span>${srvText}</span>`;
+    return;
+  }
+
   let hint = 'Перетащите модуль из каталога или кликните по клемме для проводки';
   if (ui.tool === 'wire' && !ui.pendingWireStart) {
-    hint = 'Инструмент «Провод»: выберите начальную клемму (синий кружок)';
+    hint = 'Инструмент «Провод»: кликните клемму (в клемму автомата — до 2 проводников)';
   } else if (ui.pendingWireStart) {
     hint = 'Выберите конечную клемму для завершения провода (Esc — отмена)';
   } else if (ui.tool === 'busbar') {
@@ -107,10 +119,6 @@ function updateStatusPill(state) {
   } else if (ui.tool === 'note') {
     hint = 'Кликните на схему для добавления текстовой заметки';
   }
-
-  const srvText = serverOnline
-    ? (lastSavedAt ? `Сохранено в ${lastSavedAt}` : 'Сервер активен')
-    : 'Автономный режим (localStorage)';
 
   els.statusPill.innerHTML = `<span>${hint}</span><span>•</span><span>${srvText}</span>`;
 }

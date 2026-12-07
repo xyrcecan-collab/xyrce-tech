@@ -8,7 +8,9 @@ import {
   getDeviceBounds,
   getDuctBounds,
   getEnclosureLayout,
-  getRailGeom
+  getRailGeom,
+  getTerminalMaxWires,
+  isBreakerDevice
 } from './router.js';
 
 export function escXml(str) {
@@ -45,6 +47,18 @@ function getShortTerminalText(t, spacingPx) {
     return noParen.slice(0, 4);
   }
   return raw;
+}
+
+function getTerminalRowSpacing(device, w, side, yOff = 7) {
+  const xs = (device.terminals || [])
+    .filter(t => t.side === side && Math.abs((Number(t.yOffsetPx) || 7) - yOff) < 6)
+    .map(t => w * t.offsetRatio)
+    .sort((a, b) => a - b);
+  let minSp = w;
+  for (let i = 1; i < xs.length; i++) {
+    minSp = Math.min(minSp, xs[i] - xs[i - 1]);
+  }
+  return minSp;
 }
 
 export function renderSvgDefs(theme = 'dark') {
@@ -767,8 +781,12 @@ function renderPoleFace(x, y, w, h, device) {
   } else if (vt === 'pr_screen') {
     const isColor = /205|225/.test(String(device.model || device.shortLabel || ''));
     const isPanel = device.mountZone === 'plate';
-    const boxY = isPanel ? (y + 26) : (y + (h - DIN_WINDOW_H_PX) / 2);
-    const boxH = isPanel ? Math.max(94, h - 54) : DIN_WINDOW_H_PX;
+    const topMaxOff = (device.terminals || []).filter(t => t.side === 'top').reduce((m, t) => Math.max(m, Number(t.yOffsetPx) || 7), 7);
+    const botMaxOff = (device.terminals || []).filter(t => t.side === 'bottom').reduce((m, t) => Math.max(m, Number(t.yOffsetPx) || 7), 7);
+    const topBay = topMaxOff > 14 ? Math.max(45, topMaxOff + 22) : 26;
+    const botBay = botMaxOff > 14 ? Math.max(45, botMaxOff + 22) : 28;
+    const boxY = isPanel ? (y + topBay) : (y + (h - DIN_WINDOW_H_PX) / 2);
+    const boxH = isPanel ? Math.max(94, h - topBay - botBay) : DIN_WINDOW_H_PX;
     const scrBg = isColor ? '#0b2545' : '#84cc16';
     const scrFg = isColor ? '#38bdf8' : '#1a2e05';
     const scrSub = isColor ? '#e2e8f0' : '#365314';
@@ -877,19 +895,6 @@ export function renderDeviceSVG(project, device, isSelected, ui) {
 
       parts.push(`<circle cx="${tx}" cy="${ty}" r="3.8" fill="#475569" stroke="#1e293b" stroke-width="0.7"/>`);
       parts.push(`<line x1="${tx - 2}" y1="${ty}" x2="${tx + 2}" y2="${ty}" stroke="#cbd5e1" stroke-width="0.9"/>`);
-
-      if (ui.layers.terminals || ui.tool === 'wire' || isStart) {
-        parts.push(`
-          <circle class="terminal-pin ${isStart ? 'is-active' : ''}"
-            data-device-id="${escXml(device.id)}"
-            data-terminal-id="${escXml(t.id)}"
-            data-pole-type="${escXml(t.poleType || (isPe ? 'PE' : 'N'))}"
-            cx="${tx}" cy="${ty}" r="${ui.tool === 'wire' ? 5.5 : 4.5}"
-            fill="${isStart ? '#f59e0b' : 'rgba(59,130,246,0.22)'}"
-            stroke="${isStart ? '#ffffff' : '#3b82f6'}"
-            stroke-width="${isStart ? 2 : 1.1}"/>
-        `);
-      }
     }
 
     // Outer badge label (on side away from pins)
@@ -922,48 +927,50 @@ export function renderDeviceSVG(project, device, isSelected, ui) {
 
   parts.push(renderPoleFace(x, y, w, h, device));
 
-  // Compute minimum horizontal spacing per side & row so terminal labels stay legible
-  const getMinSpacing = (side, yOff = 7) => {
-    const xs = (device.terminals || [])
-      .filter(t => t.side === side && Math.abs((Number(t.yOffsetPx) || 7) - yOff) < 6)
-      .map(t => w * t.offsetRatio)
-      .sort((a, b) => a - b);
-    let minSp = w;
-    for (let i = 1; i < xs.length; i++) {
-      minSp = Math.min(minSp, xs[i] - xs[i - 1]);
-    }
-    return minSp;
-  };
+  const topMaxOff = (device.terminals || []).filter(t => t.side === 'top').reduce((m, t) => Math.max(m, Number(t.yOffsetPx) || 7), 7);
+  const botMaxOff = (device.terminals || []).filter(t => t.side === 'bottom').reduce((m, t) => Math.max(m, Number(t.yOffsetPx) || 7), 7);
+  const hasTwoTierTop = topMaxOff > 14;
+  const hasTwoTierBot = botMaxOff > 14;
 
-  // Terminal screw holes, contact markings, and interactive pins
+  // Terminal screw holes and contact markings
   const isNarrow = w < 18;
-  const screwR = isNarrow ? 3.1 : 4.5;
-  const pinR = isNarrow ? (ui.tool === 'wire' ? 5 : 3.8) : (ui.tool === 'wire' ? 6.5 : 5);
+  const isBreaker = isBreakerDevice(device) && !isSlim;
   for (const t of (device.terminals || [])) {
     const tx = x + w * t.offsetRatio;
     const yOff = Number(t.yOffsetPx) || 7;
     const ty = t.side === 'top' ? y + yOff : y + h - yOff;
-    const isStart = ui.pendingWireStart &&
-      ui.pendingWireStart.deviceId === device.id &&
-      ui.pendingWireStart.terminalId === t.id;
+    const spacing = getTerminalRowSpacing(device, w, t.side, yOff);
+    const tScrewR = isNarrow ? 3.1 : (spacing < 16 ? 2.8 : (spacing < 22 ? 3.3 : 4.5));
+
+    // Dual-conductor cage clamp pocket for circuit breakers
+    if (isBreaker) {
+      const slotY = t.side === 'top' ? (ty - 4.3) : (ty + 2.1);
+      parts.push(`
+        <rect x="${tx - 6.8}" y="${ty - 4.3}" width="13.6" height="8.6" rx="1.6" fill="#334155" stroke="#1e293b" stroke-width="0.7"/>
+        <rect x="${tx - 5.7}" y="${slotY}" width="2.4" height="2.2" rx="0.5" fill="#0f172a"/>
+        <rect x="${tx + 3.3}" y="${slotY}" width="2.4" height="2.2" rx="0.5" fill="#0f172a"/>
+      `);
+    }
 
     // Physical screw pocket
-    parts.push(`<circle cx="${tx}" cy="${ty}" r="${screwR}" fill="#475569" stroke="#1e293b" stroke-width="0.8"/>`);
-    parts.push(`<line x1="${tx - screwR * 0.55}" y1="${ty}" x2="${tx + screwR * 0.55}" y2="${ty}" stroke="#cbd5e1" stroke-width="0.9"/>`);
+    parts.push(`<circle cx="${tx}" cy="${ty}" r="${tScrewR}" fill="#475569" stroke="#1e293b" stroke-width="0.8"/>`);
+    parts.push(`<line x1="${tx - tScrewR * 0.55}" y1="${ty}" x2="${tx + tScrewR * 0.55}" y2="${ty}" stroke="#cbd5e1" stroke-width="0.9"/>`);
 
     // Contact marking right beside screw pocket (e.g. L, N, PE, 1..8, A1, A2)
     if (!isSlim && (ui.layers.labels || ui.layers.terminals || ui.tool === 'wire')) {
-      const spacing = getMinSpacing(t.side, yOff);
+      const isTwoTierSide = t.side === 'top' ? hasTwoTierTop : hasTwoTierBot;
       const shortLbl = getShortTerminalText(t, spacing);
       const col = getTerminalLabelColor(t);
-      const lblY = t.side === 'top' ? (ty + 13.5) : (ty - 8);
-      const fSize = spacing < 18 ? 6.2 : 7;
+      const lblY = t.side === 'top' ? (ty + (isTwoTierSide ? 9.5 : 13.5)) : (ty - (isTwoTierSide ? 6.2 : 8));
+      const fSize = spacing < 16 ? 5.2 : (spacing < 20 ? 5.8 : (isTwoTierSide ? 6.2 : 7));
       const lblUpper = shortLbl.toUpperCase();
       const highlightPill = lblUpper === 'A1' || lblUpper === 'A2' || t.poleType === 'PE' || t.poleType === 'N' || device.visualType === 'din_socket';
       if (highlightPill) {
-        const pillW = Math.min(spacing - 2, Math.max(11, shortLbl.length * 4.8 + 4));
+        const pillH = isTwoTierSide ? 7.4 : 9.2;
+        const pillY = lblY - (isTwoTierSide ? 5.8 : 7.2);
+        const pillW = Math.min(spacing - 2, Math.max(10, shortLbl.length * 4.5 + 3.5));
         parts.push(`
-          <rect x="${tx - pillW / 2}" y="${lblY - 7.2}" width="${pillW}" height="9.2" rx="1.8"
+          <rect x="${tx - pillW / 2}" y="${pillY}" width="${pillW}" height="${pillH}" rx="1.6"
             fill="#f1f5f9" stroke="${col}" stroke-width="0.6" opacity="0.95" pointer-events="none"/>
         `);
       }
@@ -972,27 +979,15 @@ export function renderDeviceSVG(project, device, isSelected, ui) {
           font-size="${fSize}" font-weight="800" fill="${col}" pointer-events="none">${escXml(shortLbl)}</text>
       `);
     }
-
-    // Interactive pin overlay
-    if (ui.layers.terminals || ui.tool === 'wire' || isStart) {
-      parts.push(`
-        <circle class="terminal-pin ${isStart ? 'is-active' : ''}"
-          data-device-id="${escXml(device.id)}"
-          data-terminal-id="${escXml(t.id)}"
-          data-pole-type="${escXml(t.poleType || 'L')}"
-          cx="${tx}" cy="${ty}" r="${pinR}"
-          fill="${isStart ? '#f59e0b' : 'rgba(59,130,246,0.22)'}"
-          stroke="${isStart ? '#ffffff' : '#3b82f6'}"
-          stroke-width="${isStart ? 2 : 1.2}"><title>${escXml(device.designation)} : ${escXml(t.label)} (${escXml(t.poleType || '')})</title></circle>
-      `);
-    }
   }
 
   // Designation badge & bottom label (positioned cleanly between contact labels and DIN window)
   if (ui.layers.labels && !isSlim) {
+    const desigY = hasTwoTierTop ? (y + topMaxOff + 11.5) : (y + 25);
+    const desigH = hasTwoTierTop ? 10.5 : 12;
     parts.push(`
-      <rect x="${x + 2}" y="${y + 25}" width="${Math.min(w - 4, 34)}" height="12" rx="2" fill="#0f172a" opacity="0.88"/>
-      <text x="${x + 4}" y="${y + 34}" font-size="8.5" font-weight="800" fill="#f8fafc">${escXml(device.designation)}</text>
+      <rect x="${x + 2}" y="${desigY}" width="${Math.min(w - 4, 34)}" height="${desigH}" rx="2" fill="#0f172a" opacity="0.88"/>
+      <text x="${x + 4}" y="${desigY + (hasTwoTierTop ? 8 : 9)}" font-size="${hasTwoTierTop ? 7.8 : 8.5}" font-weight="800" fill="#f8fafc">${escXml(device.designation)}</text>
     `);
     if (device.label) {
       const shortTxt = device.label.length > Math.floor(w / 5.5)
@@ -1001,10 +996,13 @@ export function renderDeviceSVG(project, device, isSelected, ui) {
       const vfdBotMax = device.visualType === 'vfd'
         ? (device.terminals || []).filter(t => t.side === 'bottom').reduce((m, t) => Math.max(m, Number(t.yOffsetPx) || 9), 9)
         : 0;
-      const bannerY = device.visualType === 'vfd' ? (y + h - (vfdBotMax + 20) - 15) : (y + h - 36);
+      const bannerH = (device.visualType !== 'vfd' && hasTwoTierBot) ? 10.5 : 12;
+      const bannerY = device.visualType === 'vfd'
+        ? (y + h - (vfdBotMax + 20) - 15)
+        : (hasTwoTierBot ? (y + h - (botMaxOff + 21.5)) : (y + h - 36));
       parts.push(`
-        <rect x="${x + 2}" y="${bannerY}" width="${w - 4}" height="12" rx="2" fill="#1e293b" opacity="0.85"/>
-        <text x="${x + w / 2}" y="${bannerY + 9}" text-anchor="middle" font-size="7.5" font-weight="600" fill="#e2e8f0">${escXml(shortTxt)}</text>
+        <rect x="${x + 2}" y="${bannerY}" width="${w - 4}" height="${bannerH}" rx="2" fill="#1e293b" opacity="0.85"/>
+        <text x="${x + w / 2}" y="${bannerY + (bannerH === 10.5 ? 8 : 9)}" text-anchor="middle" font-size="${bannerH === 10.5 ? 7 : 7.5}" font-weight="600" fill="#e2e8f0">${escXml(shortTxt)}</text>
       `);
     }
   } else if (ui.layers.labels && isSlim && w >= 9) {
@@ -1026,6 +1024,100 @@ export function renderDeviceSVG(project, device, isSelected, ui) {
   }
 
   parts.push('</g>');
+  return parts.join('\n');
+}
+
+export function renderTerminalPinsOverlaySVG(project, ui) {
+  if (!ui.layers.terminals && ui.tool !== 'wire' && !ui.pendingWireStart) return '';
+
+  const termWireCounts = new Map();
+  for (const w of (project.wires || [])) {
+    const k1 = `${w.fromDeviceId}:${w.fromTerminalId}`;
+    const k2 = `${w.toDeviceId}:${w.toTerminalId}`;
+    termWireCounts.set(k1, (termWireCounts.get(k1) || 0) + 1);
+    termWireCounts.set(k2, (termWireCounts.get(k2) || 0) + 1);
+  }
+
+  const selSet = new Set(ui.selectedDeviceIds || []);
+  const parts = [];
+
+  for (const device of (project.devices || [])) {
+    const { x, y, w, h } = getDeviceBounds(project, device);
+    const isCabBus = device.visualType === 'cab_bus_n' || device.visualType === 'cab_bus_pe';
+    const isTopCab = device.mountZone !== 'bottom';
+    const isNarrow = w < 18;
+    const isBreaker = isBreakerDevice(device);
+    const isSelected = selSet.has(device.id);
+
+    for (const t of (device.terminals || [])) {
+      const tx = x + w * t.offsetRatio;
+      const yOff = Number(t.yOffsetPx) || 7;
+      const ty = isCabBus
+        ? (isTopCab ? (y + h - 7) : (y + 7))
+        : (t.side === 'top' ? y + yOff : y + h - yOff);
+
+      const isStart = ui.pendingWireStart &&
+        ui.pendingWireStart.deviceId === device.id &&
+        ui.pendingWireStart.terminalId === t.id;
+      const used = termWireCounts.get(`${device.id}:${t.id}`) || 0;
+      const maxWires = getTerminalMaxWires(device, t);
+      const isFull = Boolean(maxWires && used >= maxWires);
+      const isPartial = Boolean(maxWires && used > 0 && used < maxWires);
+
+      const spacing = isCabBus ? 18 : getTerminalRowSpacing(device, w, t.side, yOff);
+      const wireMode = ui.tool === 'wire' || Boolean(ui.pendingWireStart);
+      const defaultPinR = wireMode ? (isBreaker ? 6.8 : 6.5) : 5;
+      const pinR = isCabBus
+        ? (ui.tool === 'wire' ? 5.5 : 4.5)
+        : isNarrow
+          ? (ui.tool === 'wire' ? 5 : 3.8)
+          : (spacing < 16 ? (wireMode ? 4.4 : 3.4) : (spacing < 22 ? (wireMode ? 5.2 : 4.0) : defaultPinR));
+
+      let fill = 'rgba(59,130,246,0.22)';
+      let stroke = '#3b82f6';
+      let strokeW = isCabBus ? 1.1 : 1.2;
+      if (isStart) {
+        fill = '#f59e0b';
+        stroke = '#ffffff';
+        strokeW = 2;
+      } else if (isFull) {
+        fill = 'rgba(245,158,11,0.32)';
+        stroke = '#f59e0b';
+        strokeW = 1.6;
+      } else if (isPartial) {
+        fill = 'rgba(16,185,129,0.28)';
+        stroke = '#10b981';
+        strokeW = 1.6;
+      }
+
+      const poleFallback = isCabBus ? (device.visualType === 'cab_bus_pe' ? 'PE' : 'N') : 'L';
+      const titleText = isBreaker
+        ? `${device.designation} : ${t.label} (${t.poleType || ''}) — ${used}/${maxWires} пров.${isFull ? ' (макс. 2)' : ' (можно подключить до 2)'}`
+        : `${device.designation} : ${t.label} (${t.poleType || ''})${used > 0 ? ` — подключено: ${used}` : ''}`;
+
+      parts.push(`
+        <circle class="terminal-pin ${isStart ? 'is-active' : ''} ${isPartial ? 'is-partial' : ''} ${isFull ? 'is-full' : ''}"
+          data-device-id="${escXml(device.id)}"
+          data-terminal-id="${escXml(t.id)}"
+          data-pole-type="${escXml(t.poleType || poleFallback)}"
+          data-used="${used}"
+          data-max="${maxWires ?? ''}"
+          cx="${tx}" cy="${ty}" r="${pinR}"
+          fill="${fill}" stroke="${stroke}" stroke-width="${strokeW}"><title>${escXml(titleText)}</title></circle>
+      `);
+
+      if (isBreaker && used > 0 && (ui.tool === 'wire' || ui.pendingWireStart || isSelected)) {
+        const px = tx + 9;
+        const py = t.side === 'top' ? ty - 7 : ty + 7;
+        const pillCol = isFull ? '#d97706' : '#059669';
+        parts.push(`
+          <rect x="${px - 8}" y="${py - 4.5}" width="16" height="9" rx="2.5" fill="${pillCol}" stroke="#0f172a" stroke-width="0.6" pointer-events="none"/>
+          <text x="${px}" y="${py + 2.2}" text-anchor="middle" font-size="6.3" font-weight="800" fill="#ffffff" pointer-events="none">${used}/${maxWires}</text>
+        `);
+      }
+    }
+  }
+
   return parts.join('\n');
 }
 

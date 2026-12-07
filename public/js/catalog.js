@@ -272,16 +272,28 @@ function makeVfdTerminals1P() {
 }
 
 function makePrTerminals({ is230V = false, di = 4, ai = 0, doCount = 4, ao = 0, rs485 = true, eth = false } = {}) {
-  const spreadSide = (list, side) => {
-    const n = list.length;
+  const spreadRow = (rowList, side, yOffsetPx) => {
+    const n = rowList.length;
     if (n === 0) return [];
-    const pad = n > 7 ? 0.07 : 0.09;
+    const pad = n > 11 ? 0.04 : (n > 8 ? 0.055 : (n > 6 ? 0.065 : 0.09));
     const span = 1 - pad * 2;
-    return list.map((item, idx) => ({
+    return rowList.map((item, idx) => ({
       ...item,
       side,
+      yOffsetPx,
       offsetRatio: n === 1 ? 0.5 : Number((pad + (idx / (n - 1)) * span).toFixed(4))
     }));
+  };
+
+  const spreadSide = (list, side) => {
+    if (list.length <= 8) {
+      return spreadRow(list, side, 7);
+    }
+    const split = Math.ceil(list.length / 2);
+    return [
+      ...spreadRow(list.slice(0, split), side, 6),
+      ...spreadRow(list.slice(split), side, 23)
+    ];
   };
 
   const topRaw = is230V
@@ -294,7 +306,7 @@ function makePrTerminals({ is230V = false, di = 4, ai = 0, doCount = 4, ao = 0, 
     topRaw.push({ id: `ai${i}`, label: `AI${i}`, poleType: 'SIG' });
   }
   if (di > 0 || ai > 0) {
-    topRaw.push({ id: 'com', label: 'COM', poleType: is230V ? 'N' : 'DC0' });
+    topRaw.push({ id: 'com', label: 'COM', poleType: is230V ? 'N' : 'DC-' });
   }
 
   const botRaw = [];
@@ -1242,27 +1254,27 @@ export const CATALOG = [
     id: 'owen-pr100-24',
     category: 'smart',
     brand: 'ОВЕН',
-    model: 'ПР100-24.0804.01',
-    article: 'PR100-24.0804.01',
-    name: 'Программируемое реле ОВЕН ПР100 =24В (8DI/4AI, 4DO)',
+    model: 'ПР100-24.0804.03.1',
+    article: 'PR100-24.0804.03.1',
+    name: 'Программируемое реле ОВЕН ПР100 =24В (4DI+4AI/DI, 4DO)',
     shortLabel: 'ОВЕН ПР100',
     modules: 5,
     heightMm: 90,
     depthMm: 58,
     visualType: 'plc',
     defaultDesignationPrefix: 'PR',
-    rating: '24V 8DI/4AI 4DO(Р)',
+    rating: '24V 8I(4DI+4AI) 4DO(Р)',
     ratedAmps: null,
     poles: 2,
     price: 9200,
-    terminals: makePrTerminals({ is230V: false, di: 3, ai: 2, doCount: 4, ao: 0, rs485: true })
+    terminals: makePrTerminals({ is230V: false, di: 4, ai: 4, doCount: 4, ao: 0, rs485: true })
   },
   {
     id: 'owen-pr100-230',
     category: 'smart',
     brand: 'ОВЕН',
-    model: 'ПР100-230.0804.01',
-    article: 'PR100-230.0804.01',
+    model: 'ПР100-230.0804.01.1',
+    article: 'PR100-230.0804.01.1',
     name: 'Программируемое реле ОВЕН ПР100 ~230В (8DI, 4DO)',
     shortLabel: 'ОВЕН ПР100',
     modules: 5,
@@ -1274,7 +1286,7 @@ export const CATALOG = [
     ratedAmps: null,
     poles: 2,
     price: 9200,
-    terminals: makePrTerminals({ is230V: true, di: 4, ai: 0, doCount: 4, ao: 0, rs485: true })
+    terminals: makePrTerminals({ is230V: true, di: 8, ai: 0, doCount: 4, ao: 0, rs485: true })
   },
   {
     id: 'owen-pr102-24',
@@ -1282,18 +1294,18 @@ export const CATALOG = [
     brand: 'ОВЕН',
     model: 'ПР102-24.2416.03.1',
     article: 'PR102-24.2416.03.1',
-    name: 'Программируемое реле ОВЕН ПР102 =24В (16DI/8AI, 14DO/2AO)',
+    name: 'Программируемое реле ОВЕН ПР102 =24В (16DI+8AI, 16DO)',
     shortLabel: 'ОВЕН ПР102',
     modules: 7,
     heightMm: 90,
     depthMm: 58,
     visualType: 'plc',
     defaultDesignationPrefix: 'PR',
-    rating: '24V 24I/16O RS-485',
+    rating: '24V 24I(16DI+8AI) 16DO(Р)',
     ratedAmps: null,
     poles: 2,
     price: 17500,
-    terminals: makePrTerminals({ is230V: false, di: 4, ai: 2, doCount: 4, ao: 2, rs485: true })
+    terminals: makePrTerminals({ is230V: false, di: 16, ai: 8, doCount: 16, ao: 0, rs485: true })
   },
   {
     id: 'owen-pr102-230',
@@ -1312,7 +1324,7 @@ export const CATALOG = [
     ratedAmps: null,
     poles: 2,
     price: 16800,
-    terminals: makePrTerminals({ is230V: true, di: 5, ai: 0, doCount: 5, ao: 0, rs485: true })
+    terminals: makePrTerminals({ is230V: true, di: 24, ai: 0, doCount: 16, ao: 0, rs485: true })
   },
   {
     id: 'owen-pr103-24',
@@ -1320,18 +1332,18 @@ export const CATALOG = [
     brand: 'ОВЕН',
     model: 'ПР103-24.1610.03.2.0',
     article: 'PR103-24.1610.03.2.0',
-    name: 'Программируемое реле ОВЕН ПР103 =24В Ethernet (10DI/6AI, 10DO)',
+    name: 'Программируемое реле ОВЕН ПР103 =24В Ethernet (10DI+6AI, 10DO)',
     shortLabel: 'ОВЕН ПР103',
     modules: 7,
     heightMm: 90,
     depthMm: 58,
     visualType: 'plc',
     defaultDesignationPrefix: 'PR',
-    rating: '24V 16I/10O ETH',
+    rating: '24V 16I(10DI+6AI) 10DO ETH',
     ratedAmps: null,
     poles: 2,
     price: 18400,
-    terminals: makePrTerminals({ is230V: false, di: 4, ai: 2, doCount: 4, ao: 0, rs485: true, eth: true })
+    terminals: makePrTerminals({ is230V: false, di: 10, ai: 6, doCount: 10, ao: 0, rs485: true, eth: true })
   },
   {
     id: 'owen-pr103-230',
@@ -1346,11 +1358,11 @@ export const CATALOG = [
     depthMm: 58,
     visualType: 'plc',
     defaultDesignationPrefix: 'PR',
-    rating: '230V 16DI/10DO ETH',
+    rating: '230V 16DI 10DO ETH',
     ratedAmps: null,
     poles: 2,
     price: 17900,
-    terminals: makePrTerminals({ is230V: true, di: 5, ai: 0, doCount: 4, ao: 0, rs485: true, eth: true })
+    terminals: makePrTerminals({ is230V: true, di: 16, ai: 0, doCount: 10, ao: 0, rs485: true, eth: true })
   },
   {
     id: 'owen-pr200-24',
@@ -1358,18 +1370,18 @@ export const CATALOG = [
     brand: 'ОВЕН',
     model: 'ПР200-24.2.2.0',
     article: 'PR200-24.2.2.0',
-    name: 'Программируемое реле с экраном ОВЕН ПР200 =24В (8DI/4AI, 8DO/2AO)',
+    name: 'Программируемое реле с экраном ОВЕН ПР200 =24В (8DI+4AI, 8DO+2AO)',
     shortLabel: 'ОВЕН ПР200',
     modules: 7,
     heightMm: 90,
     depthMm: 58,
     visualType: 'pr_screen',
     defaultDesignationPrefix: 'PR',
-    rating: '24V LCD 2×16 2×RS485',
+    rating: '24V 8DI+4AI 8DO+2AO',
     ratedAmps: null,
     poles: 2,
     price: 16200,
-    terminals: makePrTerminals({ is230V: false, di: 4, ai: 2, doCount: 4, ao: 2, rs485: true })
+    terminals: makePrTerminals({ is230V: false, di: 8, ai: 4, doCount: 8, ao: 2, rs485: true })
   },
   {
     id: 'owen-pr200-220',
@@ -1377,18 +1389,18 @@ export const CATALOG = [
     brand: 'ОВЕН',
     model: 'ПР200-220.2.2.0',
     article: 'PR200-220.2.2.0',
-    name: 'Программируемое реле с экраном ОВЕН ПР200 ~230В (8DI, 8DO)',
+    name: 'Программируемое реле с экраном ОВЕН ПР200 ~230В (8DI+4AI, 8DO+2AO)',
     shortLabel: 'ОВЕН ПР200',
     modules: 7,
     heightMm: 90,
     depthMm: 58,
     visualType: 'pr_screen',
     defaultDesignationPrefix: 'PR',
-    rating: '230V LCD 2×16 2×RS485',
+    rating: '230V 8DI+4AI 8DO+2AO',
     ratedAmps: null,
     poles: 2,
     price: 15400,
-    terminals: makePrTerminals({ is230V: true, di: 5, ai: 0, doCount: 5, ao: 0, rs485: true })
+    terminals: makePrTerminals({ is230V: true, di: 8, ai: 4, doCount: 8, ao: 2, rs485: true })
   },
   {
     id: 'owen-pr205-24',
@@ -1396,37 +1408,37 @@ export const CATALOG = [
     brand: 'ОВЕН',
     model: 'ПР205-24.1211.06.2.0',
     article: 'PR205-24.1211.06.2.0',
-    name: 'Программируемое реле с цветным экраном ОВЕН ПР205 =24В (Ethernet)',
+    name: 'Программируемое реле с цветным экраном ОВЕН ПР205 =24В (8DI+4AI, 8DO+3AO, ETH)',
     shortLabel: 'ОВЕН ПР205',
     modules: 7,
     heightMm: 96,
     depthMm: 62,
     visualType: 'pr_screen',
     defaultDesignationPrefix: 'PR',
-    rating: '24V TFT 2.4" ETH',
+    rating: '24V 12I/11O TFT ETH',
     ratedAmps: null,
     poles: 2,
     price: 23900,
-    terminals: makePrTerminals({ is230V: false, di: 4, ai: 2, doCount: 4, ao: 2, rs485: true, eth: true })
+    terminals: makePrTerminals({ is230V: false, di: 8, ai: 4, doCount: 8, ao: 3, rs485: true, eth: true })
   },
   {
     id: 'owen-pr205-230',
     category: 'smart',
     brand: 'ОВЕН',
-    model: 'ПР205-230.1211.01.1.0',
-    article: 'PR205-230.1211.01.1.0',
-    name: 'Программируемое реле с цветным экраном ОВЕН ПР205 ~230В (Ethernet)',
+    model: 'ПР205-230.1211.22.2.0',
+    article: 'PR205-230.1211.22.2.0',
+    name: 'Программируемое реле с цветным экраном ОВЕН ПР205 ~230В (8DI+4AI, 8DO+3AO, ETH)',
     shortLabel: 'ОВЕН ПР205',
     modules: 7,
     heightMm: 96,
     depthMm: 62,
     visualType: 'pr_screen',
     defaultDesignationPrefix: 'PR',
-    rating: '230V TFT 2.4" ETH',
+    rating: '230V 12I/11O TFT ETH',
     ratedAmps: null,
     poles: 2,
     price: 22900,
-    terminals: makePrTerminals({ is230V: true, di: 5, ai: 0, doCount: 4, ao: 0, rs485: true, eth: true })
+    terminals: makePrTerminals({ is230V: true, di: 8, ai: 4, doCount: 8, ao: 3, rs485: true, eth: true })
   },
   {
     id: 'owen-pr225-24',
@@ -1434,9 +1446,9 @@ export const CATALOG = [
     brand: 'ОВЕН',
     isPlateDevice: true,
     mountZone: 'plate',
-    model: 'ПР225-24.1211.06.2.0',
-    article: 'PR225-24.1211.06.2.0',
-    name: 'Щитовое программируемое реле ОВЕН ПР225 =24В (3.5" TFT, Ethernet)',
+    model: 'ПР225-24.1210.06.2.0',
+    article: 'PR225-24.1210.06.2.0',
+    name: 'Щитовое программируемое реле ОВЕН ПР225 =24В (8DI+4AI, 8DO+2AO, 3.5" TFT)',
     shortLabel: 'ОВЕН ПР225',
     modules: 6,
     widthMm: 100,
@@ -1444,11 +1456,11 @@ export const CATALOG = [
     depthMm: 72,
     visualType: 'pr_screen',
     defaultDesignationPrefix: 'PR',
-    rating: '24V 3.5" TFT ETH',
+    rating: '24V 12I/10O 3.5" ETH',
     ratedAmps: null,
     poles: 2,
     price: 27500,
-    terminals: makePrTerminals({ is230V: false, di: 4, ai: 2, doCount: 4, ao: 2, rs485: true, eth: true })
+    terminals: makePrTerminals({ is230V: false, di: 8, ai: 4, doCount: 8, ao: 2, rs485: true, eth: true })
   },
   {
     id: 'owen-prm-24-1',
@@ -1458,7 +1470,7 @@ export const CATALOG = [
     article: 'PRM-24.1',
     name: 'Модуль расширения ОВЕН ПРМ-24.1 =24В (8DI, 8DO реле)',
     shortLabel: 'ОВЕН ПРМ-1',
-    modules: 4,
+    modules: 5,
     heightMm: 90,
     depthMm: 58,
     visualType: 'relay_module',
@@ -1467,7 +1479,7 @@ export const CATALOG = [
     ratedAmps: null,
     poles: 2,
     price: 7600,
-    terminals: makePrTerminals({ is230V: false, di: 4, ai: 0, doCount: 4, ao: 0, rs485: false })
+    terminals: makePrTerminals({ is230V: false, di: 8, ai: 0, doCount: 8, ao: 0, rs485: false })
   },
   {
     id: 'owen-prm-220-1',
@@ -1477,7 +1489,7 @@ export const CATALOG = [
     article: 'PRM-220.1',
     name: 'Модуль расширения ОВЕН ПРМ-220.1 ~230В (8DI, 8DO реле)',
     shortLabel: 'ОВЕН ПРМ-1',
-    modules: 4,
+    modules: 5,
     heightMm: 90,
     depthMm: 58,
     visualType: 'relay_module',
@@ -1486,7 +1498,7 @@ export const CATALOG = [
     ratedAmps: null,
     poles: 2,
     price: 7600,
-    terminals: makePrTerminals({ is230V: true, di: 4, ai: 0, doCount: 4, ao: 0, rs485: false })
+    terminals: makePrTerminals({ is230V: true, di: 8, ai: 0, doCount: 8, ao: 0, rs485: false })
   },
   {
     id: 'owen-prm-24-2',
@@ -1496,7 +1508,7 @@ export const CATALOG = [
     article: 'PRM-24.2',
     name: 'Модуль расширения ОВЕН ПРМ-24.2 =24В (4AI, 4DO реле)',
     shortLabel: 'ОВЕН ПРМ-2',
-    modules: 4,
+    modules: 5,
     heightMm: 90,
     depthMm: 58,
     visualType: 'relay_module',
@@ -1515,7 +1527,7 @@ export const CATALOG = [
     article: 'PRM-24.3',
     name: 'Модуль расширения ОВЕН ПРМ-24.3 =24В (4AI, 2AO)',
     shortLabel: 'ОВЕН ПРМ-3',
-    modules: 4,
+    modules: 5,
     heightMm: 90,
     depthMm: 58,
     visualType: 'relay_module',

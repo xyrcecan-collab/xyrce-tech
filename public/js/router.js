@@ -12,6 +12,43 @@ export function getNetInfo(netId) {
   return WIRE_NETS.find(n => n.id === netId) || WIRE_NETS[0];
 }
 
+export const BREAKER_VISUAL_TYPES = new Set(['mcb', 'rcbo', 'rcd', 'mccb']);
+
+export function isBreakerDevice(device) {
+  return Boolean(device && BREAKER_VISUAL_TYPES.has(device.visualType));
+}
+
+export function getTerminalMaxWires(device, terminal = null) {
+  if (Number(terminal?.maxWires) > 0) return Number(terminal.maxWires);
+  if (isBreakerDevice(device)) return 2;
+  return null;
+}
+
+export function getTerminalWireCount(project, deviceId, terminalId) {
+  let count = 0;
+  for (const w of (project.wires || [])) {
+    if (w.fromDeviceId === deviceId && w.fromTerminalId === terminalId) count++;
+    else if (w.toDeviceId === deviceId && w.toTerminalId === terminalId) count++;
+  }
+  return count;
+}
+
+export function inferNetFromPole(poleType, fallbackNet = 'L') {
+  switch (poleType) {
+    case 'N': return 'N';
+    case 'PE': return 'PE';
+    case 'L1': return 'L1';
+    case 'L2': return 'L2';
+    case 'L3': return 'L3';
+    case 'L': return 'L';
+    case 'DC+': return 'DC24';
+    case 'DC-': return 'DC0';
+    case 'RS485': return 'RS485';
+    case 'SIG': return 'SIG';
+    default: return fallbackNet || 'L';
+  }
+}
+
 export function getEnclosureLayout(enc) {
   const isShmp = enc.enclosureType === 'shmp';
   const rows = Math.max(isShmp ? 0 : 1, Number(enc.rows ?? 2));
@@ -432,16 +469,87 @@ export function routeAllWires(project) {
     return chosen;
   }
 
-  const routed = [];
-
-  for (const w of (project.wires || [])) {
+  const rawList = [];
+  const termEndGroups = new Map();
+  const wiresList = project.wires || [];
+  for (let idx = 0; idx < wiresList.length; idx++) {
+    const w = wiresList[idx];
     const fromDev = devMap.get(w.fromDeviceId);
     const toDev = devMap.get(w.toDeviceId);
     if (!fromDev || !toDev) continue;
 
-    const from = getTerminalPos(project, fromDev, w.fromTerminalId);
-    const to = getTerminalPos(project, toDev, w.toTerminalId);
-    if (!from || !to) continue;
+    const baseFrom = getTerminalPos(project, fromDev, w.fromTerminalId);
+    const baseTo = getTerminalPos(project, toDev, w.toTerminalId);
+    if (!baseFrom || !baseTo) continue;
+
+    rawList.push({ idx, w, fromDev, toDev, baseFrom, baseTo });
+
+    const fKey = `${w.fromDeviceId}:${w.fromTerminalId}`;
+    if (!termEndGroups.has(fKey)) termEndGroups.set(fKey, []);
+    termEndGroups.get(fKey).push({
+      wireId: w.id,
+      endKind: 'from',
+      wireIndex: idx,
+      dev: fromDev,
+      term: baseFrom.terminal,
+      selfX: baseFrom.x,
+      otherX: baseTo.x
+    });
+
+    const tKey = `${w.toDeviceId}:${w.toTerminalId}`;
+    if (!termEndGroups.has(tKey)) termEndGroups.set(tKey, []);
+    termEndGroups.get(tKey).push({
+      wireId: w.id,
+      endKind: 'to',
+      wireIndex: idx,
+      dev: toDev,
+      term: baseTo.terminal,
+      selfX: baseTo.x,
+      otherX: baseFrom.x
+    });
+  }
+
+  const offsetByWireEnd = new Map();
+  for (const entries of termEndGroups.values()) {
+    if (entries.length < 2) continue;
+    const dev = entries[0].dev;
+    const term = entries[0].term;
+    const bounds = getDeviceBounds(project, dev);
+    const yOff = Number(term?.yOffsetPx) || 7;
+    const xs = (dev.terminals || [])
+      .filter(t => t.side === term?.side && Math.abs((Number(t.yOffsetPx) || 7) - yOff) < 6)
+      .map(t => bounds.w * t.offsetRatio)
+      .sort((a, b) => a - b);
+    let minSp = bounds.w;
+    for (let i = 1; i < xs.length; i++) {
+      minSp = Math.min(minSp, xs[i] - xs[i - 1]);
+    }
+    const spread = minSp >= 24 ? 4.5 : Math.min(4.5, Math.max(2, (minSp - 4) * 0.22));
+
+    entries.sort((a, b) => {
+      if (Math.abs(a.otherX - b.otherX) >= 1) return a.otherX - b.otherX;
+      if (a.selfX < a.otherX) return b.wireIndex - a.wireIndex;
+      return a.wireIndex - b.wireIndex;
+    });
+
+    const n = entries.length;
+    for (let i = 0; i < n; i++) {
+      const dx = n === 2 ? (i === 0 ? -spread : spread) : (-spread + (2 * spread * i) / (n - 1));
+      offsetByWireEnd.set(`${entries[i].wireId}:${entries[i].endKind}`, {
+        dx,
+        slotIdx: i,
+        slotCount: n
+      });
+    }
+  }
+
+  const routed = [];
+
+  for (const { w, fromDev, toDev, baseFrom, baseTo } of rawList) {
+    const fromAdj = offsetByWireEnd.get(`${w.id}:from`) || { dx: 0, slotIdx: 0, slotCount: 1 };
+    const toAdj = offsetByWireEnd.get(`${w.id}:to`) || { dx: 0, slotIdx: 0, slotCount: 1 };
+    const from = { ...baseFrom, x: baseFrom.x + fromAdj.dx, slotIdx: fromAdj.slotIdx, slotCount: fromAdj.slotCount };
+    const to = { ...baseTo, x: baseTo.x + toAdj.dx, slotIdx: toAdj.slotIdx, slotCount: toAdj.slotCount };
 
     const manualOffset = Number(w.offset) || 0;
     const laneStep = 7;
@@ -495,7 +603,10 @@ export function routeAllWires(project) {
         ];
       } else if (!from.isPlate && !to.isPlate && from.railKey === to.railKey && from.side === to.side && !hdFrom && autoSide) {
         const laneIdx = allocRowLane(from.railKey, from.side);
-        const corridorY = from.y + from.dir * (baseExit + (laneIdx % 10) * laneStep + manualOffset);
+        const anchorY = from.side === 'top'
+          ? Math.min(from.y - extraY(from), to.y - extraY(to))
+          : Math.max(from.y + extraY(from), to.y + extraY(to));
+        const corridorY = anchorY + from.dir * (baseExit + (laneIdx % 10) * laneStep + manualOffset);
         rawPoints = [
           { x: from.x, y: from.y },
           { x: from.x, y: corridorY },
@@ -605,7 +716,10 @@ export function routeAllWires(project) {
     } else if (!from.isPlate && !to.isPlate && from.railKey === to.railKey && from.side === to.side) {
       // Same rail, same side (e.g. jumper chain along top or bottom)
       const laneIdx = allocRowLane(from.railKey, from.side);
-      const corridorY = from.y + from.dir * (baseExit + (laneIdx % 10) * laneStep + manualOffset);
+      const anchorY = from.side === 'top'
+        ? Math.min(from.y - extraY(from), to.y - extraY(to))
+        : Math.max(from.y + extraY(from), to.y + extraY(to));
+      const corridorY = anchorY + from.dir * (baseExit + (laneIdx % 10) * laneStep + manualOffset);
       rawPoints = [
         { x: from.x, y: from.y },
         { x: from.x, y: corridorY },

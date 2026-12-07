@@ -1,5 +1,5 @@
 import { CATALOG, DEFAULT_RATES, DEFAULT_VFD_IO, DUCT_CATALOG, buildVfdTerminals, makeCabinetBusTerminals } from './catalog.js';
-import { DEVICE_H_MM, DEVICE_H_PX, MODULE_MM, PX_PER_MM, getAllRails, getEnclosureLayout, getRailGeom } from './router.js';
+import { DEVICE_H_MM, DEVICE_H_PX, MODULE_MM, PX_PER_MM, getAllRails, getEnclosureLayout, getRailGeom, getTerminalMaxWires, getTerminalWireCount, isBreakerDevice } from './router.js';
 import { DEFAULT_SETTINGS } from './settings.js';
 import { TEMPLATES } from './templates.js';
 
@@ -21,6 +21,7 @@ class AppStore {
     this.historyPast = [];
     this.historyFuture = [];
     this._autoSaveTimer = null;
+    this._noticeTimer = null;
 
     const initialProject = TEMPLATES[0].create();
     this.state = {
@@ -44,6 +45,7 @@ class AppStore {
         selectedDuctId: null,
         pendingWireStart: null, // { deviceId, terminalId }
         pendingBusbarStart: null, // { deviceId }
+        statusNotice: null, // { text, kind }
         wireDefaults: {
           net: 'L',
           section: 4.0,
@@ -171,6 +173,20 @@ class AppStore {
   setDuctDefault(patch) {
     Object.assign(this.state.ui.ductDefaults, patch);
     this.emit();
+  }
+
+  setStatusNotice(text, kind = 'info', ttlMs = 3500) {
+    clearTimeout(this._noticeTimer);
+    this.state.ui.statusNotice = text ? { text, kind } : null;
+    this.emit();
+    if (text && ttlMs > 0) {
+      this._noticeTimer = setTimeout(() => {
+        if (this.state.ui.statusNotice?.text === text) {
+          this.state.ui.statusNotice = null;
+          this.emit();
+        }
+      }, ttlMs);
+    }
   }
 
   toggleTheme() {
@@ -806,13 +822,41 @@ class AppStore {
 
   addWire(fromDeviceId, fromTerminalId, toDeviceId, toTerminalId, netOverride = null) {
     if (fromDeviceId === toDeviceId && fromTerminalId === toTerminalId) return null;
-    const dup = this.state.project.wires.find(w =>
+
+    const fromDev = this.state.project.devices.find(d => d.id === fromDeviceId);
+    const toDev = this.state.project.devices.find(d => d.id === toDeviceId);
+    const fromTerm = fromDev?.terminals?.find(t => t.id === fromTerminalId);
+    const toTerm = toDev?.terminals?.find(t => t.id === toTerminalId);
+    if (!fromDev || !toDev || !fromTerm || !toTerm) return null;
+
+    const fromMax = getTerminalMaxWires(fromDev, fromTerm);
+    const toMax = getTerminalMaxWires(toDev, toTerm);
+    const fromCount = getTerminalWireCount(this.state.project, fromDeviceId, fromTerminalId);
+    const toCount = getTerminalWireCount(this.state.project, toDeviceId, toTerminalId);
+
+    if (fromMax && fromCount >= fromMax) {
+      this.setStatusNotice(`Клемма ${fromDev.designation}:${fromTerm.label} заполнена (макс. ${fromMax} проводника)`, 'warn');
+      return null;
+    }
+    if (toMax && toCount >= toMax) {
+      this.setStatusNotice(`Клемма ${toDev.designation}:${toTerm.label} заполнена (макс. ${toMax} проводника)`, 'warn');
+      return null;
+    }
+
+    const samePairCount = this.state.project.wires.filter(w =>
       (w.fromDeviceId === fromDeviceId && w.fromTerminalId === fromTerminalId &&
        w.toDeviceId === toDeviceId && w.toTerminalId === toTerminalId) ||
       (w.toDeviceId === fromDeviceId && w.toTerminalId === fromTerminalId &&
        w.fromDeviceId === toDeviceId && w.fromTerminalId === toTerminalId)
-    );
-    if (dup) return dup;
+    ).length;
+
+    const allowParallel = isBreakerDevice(fromDev) || isBreakerDevice(toDev);
+    if ((!allowParallel && samePairCount >= 1) || (allowParallel && samePairCount >= 2)) {
+      if (allowParallel) {
+        this.setStatusNotice('Между этими клеммами уже подключено 2 проводника', 'warn');
+      }
+      return null;
+    }
 
     this._pushHistory();
     const wire = {
@@ -831,6 +875,22 @@ class AppStore {
     this.state.project.wires.push(wire);
     this.state.ui.selectedWireId = wire.id;
     this.state.ui.selectedDeviceIds = [];
+
+    const fullLabels = [];
+    if (fromMax === 2 && fromCount + 1 === 2) fullLabels.push(`${fromDev.designation}:${fromTerm.label}`);
+    if (toMax === 2 && toCount + 1 === 2) fullLabels.push(`${toDev.designation}:${toTerm.label}`);
+    if (fullLabels.length > 0) {
+      clearTimeout(this._noticeTimer);
+      const noticeText = `Подключён 2-й проводник в клемму ${fullLabels.join(', ')} (2/2, НШВИ(2))`;
+      this.state.ui.statusNotice = { text: noticeText, kind: 'success' };
+      this._noticeTimer = setTimeout(() => {
+        if (this.state.ui.statusNotice?.text === noticeText) {
+          this.state.ui.statusNotice = null;
+          this.emit();
+        }
+      }, 3000);
+    }
+
     this.emit();
     return wire;
   }

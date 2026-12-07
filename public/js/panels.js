@@ -10,7 +10,7 @@ import {
   WIRE_SECTIONS
 } from './catalog.js';
 import { TEMPLATES } from './templates.js';
-import { MODULE_MM, PX_PER_MM, computeConsumables, getAllRails, getEnclosureLayout, routeAllWires, runElectricalDRC } from './router.js';
+import { MODULE_MM, PX_PER_MM, computeConsumables, getAllRails, getEnclosureLayout, getTerminalMaxWires, inferNetFromPole, isBreakerDevice, routeAllWires, runElectricalDRC } from './router.js';
 import { formatMoney, fromDisplayMoney, getCurrencySymbol, toDisplayMoney } from './settings.js';
 import { store } from './state.js';
 import { escXml } from './deviceRenderer.js';
@@ -583,6 +583,7 @@ export class SidePanels {
       r: ui.selectedRailId,
       srStd: ui.selectedStdRow,
       du: ui.selectedDuctId,
+      pws: ui.pendingWireStart ? `${ui.pendingWireStart.deviceId}:${ui.pendingWireStart.terminalId}` : null,
       sd: selDev ? [selDev.row, selDev.railId, selDev.slot, selDev.xMm, selDev.yMm, selDev.widthMm, selDev.heightMm, selDev.designation, selDev.price, selDev.vfdIoConfig] : null,
       sr: selRail ? [selRail.label, selRail.modules, selRail.xMm, selRail.yMm] : null,
       sdu: selDuct ? [selDuct.mark, selDuct.catalogId, selDuct.orientation, selDuct.lengthMm, selDuct.xMm, selDuct.yMm, selDuct.pricePerM] : null,
@@ -653,8 +654,45 @@ export class SidePanels {
 
     const connectedWires = project.wires.filter(w => w.fromDeviceId === dev.id || w.toDeviceId === dev.id);
     const devMap = new Map(project.devices.map(d => [d.id, d]));
+    const termById = new Map((dev.terminals || []).map(t => [t.id, t]));
+    const wiresByTerm = new Map();
+    for (const w of connectedWires) {
+      if (w.fromDeviceId === dev.id) {
+        if (!wiresByTerm.has(w.fromTerminalId)) wiresByTerm.set(w.fromTerminalId, []);
+        wiresByTerm.get(w.fromTerminalId).push(w);
+      }
+      if (w.toDeviceId === dev.id) {
+        if (!wiresByTerm.has(w.toTerminalId)) wiresByTerm.set(w.toTerminalId, []);
+        wiresByTerm.get(w.toTerminalId).push(w);
+      }
+    }
     const isCabBus = dev.mountZone === 'top' || dev.mountZone === 'bottom';
     const isPlateDev = dev.mountZone === 'plate';
+    const breakerTermsHtml = isBreakerDevice(dev) ? `
+      <div class="panel-group">
+        <div class="group-title">Клеммы автомата (до 2 проводников)</div>
+        <div class="breaker-term-list">
+          ${(dev.terminals || []).map(t => {
+            const tWires = wiresByTerm.get(t.id) || [];
+            const used = tWires.length;
+            const maxW = getTerminalMaxWires(dev, t) || 2;
+            const capCls = used >= maxW ? 'cap-full' : (used > 0 ? 'cap-partial' : 'cap-empty');
+            const sideIcon = t.side === 'top' ? '▲' : '▼';
+            const marksTxt = tWires.length > 0 ? tWires.map(w => escXml(w.mark)).join(', ') : 'свободно';
+            const isFull = used >= maxW;
+            return `
+              <div class="breaker-term-row">
+                <span class="term-side-ico" title="${t.side === 'top' ? 'Верхняя клемма' : 'Нижняя клемма'}">${sideIcon}</span>
+                <span class="term-name-lbl">${escXml(t.label)}</span>
+                <span class="term-wires-lbl ${tWires.length === 0 ? 'muted' : ''}">${marksTxt}</span>
+                <span class="term-cap-badge ${capCls}">${used}/${maxW}</span>
+                <button type="button" class="btn-term-add" data-start-wire-term="${escXml(t.id)}" data-pole-type="${escXml(t.poleType || 'L')}" ${isFull ? 'disabled title="Клемма заполнена (макс. 2)"' : 'title="Подключить проводник к клемме"'}>+</button>
+              </div>
+            `;
+          }).join('')}
+        </div>
+      </div>
+    ` : '';
 
     this.rightEl.innerHTML = `
       <div class="panel-header-bar">
@@ -825,18 +863,25 @@ export class SidePanels {
           </label>
         </div>
 
+        ${breakerTermsHtml}
+
         <div class="panel-group">
           <div class="group-title">Подключённые провода (${connectedWires.length})</div>
           ${connectedWires.length === 0 ? '<div class="muted-hint">К аппарату пока не подключены провода. Выберите инструмент «Провод» (W) и кликните на клемму.</div>' : `
             <div class="mini-wire-list">
               ${connectedWires.map(w => {
-                const otherId = w.fromDeviceId === dev.id ? w.toDeviceId : w.fromDeviceId;
+                const isFrom = w.fromDeviceId === dev.id;
+                const myTermId = isFrom ? w.fromTerminalId : w.toTerminalId;
+                const otherId = isFrom ? w.toDeviceId : w.fromDeviceId;
+                const otherTermId = isFrom ? w.toTerminalId : w.fromTerminalId;
                 const other = devMap.get(otherId);
+                const myTermLabel = termById.get(myTermId)?.label || myTermId;
+                const otherTermLabel = other?.terminals?.find(t => t.id === otherTermId)?.label || otherTermId;
                 const net = WIRE_NETS.find(n => n.id === w.net);
                 return `
                   <div class="mini-wire-row" data-jump-wire="${w.id}">
                     <span class="net-dot" style="background:${net?.color || '#888'}"></span>
-                    <span class="mini-wire-text"><strong>${escXml(w.mark)}</strong> (${w.section}мм²) → ${escXml(other?.designation || '?')}</span>
+                    <span class="mini-wire-text"><span class="muted">[${escXml(myTermLabel)}]</span> <strong>${escXml(w.mark)}</strong> (${w.section}мм²) → ${escXml(other?.designation || '?')}:${escXml(otherTermLabel)}</span>
                     <button class="btn-icon-del" data-del-wire="${w.id}" title="Удалить провод">×</button>
                   </div>
                 `;
@@ -924,6 +969,17 @@ export class SidePanels {
       slotInp.addEventListener('change', applyPos);
     }
 
+    this.rightEl.querySelectorAll('[data-start-wire-term]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const terminalId = btn.dataset.startWireTerm;
+        const poleType = btn.dataset.poleType;
+        if (store.state.settings?.autoInferNet !== false) {
+          store.setWireDefault({ net: inferNetFromPole(poleType, store.state.ui.wireDefaults.net) });
+        }
+        store.setUI({ tool: 'wire', pendingWireStart: { deviceId: dev.id, terminalId } });
+      });
+    });
+
     this.rightEl.querySelectorAll('[data-jump-wire]').forEach(row => {
       row.addEventListener('click', (e) => {
         if (e.target.closest('[data-del-wire]')) return;
@@ -954,6 +1010,8 @@ export class SidePanels {
 
     const fromDev = project.devices.find(d => d.id === w.fromDeviceId);
     const toDev = project.devices.find(d => d.id === w.toDeviceId);
+    const fromTermLabel = fromDev?.terminals?.find(t => t.id === w.fromTerminalId)?.label || w.fromTerminalId;
+    const toTermLabel = toDev?.terminals?.find(t => t.id === w.toTerminalId)?.label || w.toTerminalId;
 
     this.rightEl.innerHTML = `
       <div class="panel-header-bar">
@@ -963,8 +1021,8 @@ export class SidePanels {
       <div class="panel-scroll">
         <div class="panel-group">
           <div class="wire-endpoints">
-            <div><span class="muted">Откуда:</span> <strong>${escXml(fromDev?.designation || '?')}</strong> : ${escXml(w.fromTerminalId)}</div>
-            <div><span class="muted">Куда:</span> <strong>${escXml(toDev?.designation || '?')}</strong> : ${escXml(w.toTerminalId)}</div>
+            <div><span class="muted">Откуда:</span> <strong>${escXml(fromDev?.designation || '?')}</strong> : ${escXml(fromTermLabel)}</div>
+            <div><span class="muted">Куда:</span> <strong>${escXml(toDev?.designation || '?')}</strong> : ${escXml(toTermLabel)}</div>
           </div>
           <label class="field"><span>Маркировка (бирка)</span>
             <input class="input" id="wire-mark-inp" value="${escXml(w.mark)}">

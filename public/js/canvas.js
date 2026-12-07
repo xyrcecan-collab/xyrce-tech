@@ -10,7 +10,10 @@ import {
   getDuctBounds,
   getEnclosureLayout,
   getRailGeom,
+  getTerminalMaxWires,
   getTerminalPos,
+  getTerminalWireCount,
+  inferNetFromPole,
   routeAllWires
 } from './router.js';
 import {
@@ -20,25 +23,10 @@ import {
   renderEnclosureSVG,
   renderPlastronSVG,
   renderSvgDefs,
+  renderTerminalPinsOverlaySVG,
   renderWiresSVG
 } from './deviceRenderer.js';
 import { store } from './state.js';
-
-function inferNetFromPole(poleType, fallbackNet) {
-  switch (poleType) {
-    case 'N': return 'N';
-    case 'PE': return 'PE';
-    case 'L1': return 'L1';
-    case 'L2': return 'L2';
-    case 'L3': return 'L3';
-    case 'L': return 'L';
-    case 'DC+': return 'DC24';
-    case 'DC-': return 'DC0';
-    case 'RS485': return 'RS485';
-    case 'SIG': return 'SIG';
-    default: return fallbackNet || 'L';
-  }
-}
 
 export class CadCanvas {
   constructor(containerEl) {
@@ -224,9 +212,11 @@ export class CadCanvas {
     ).join('\n');
 
     const wiresMarkup = renderWiresSVG(project, routed, ui);
+    const terminalsMarkup = renderTerminalPinsOverlaySVG(project, ui);
     const busbarsMarkup = renderBusbarsSVG(project, ui);
     const plastronMarkup = renderPlastronSVG(project, ui);
     const notesMarkup = renderAnnotationsSVG(project, ui);
+    const wiresPointerAttr = (ui.tool === 'wire' || ui.pendingWireStart) ? ' pointer-events="none"' : '';
 
     let previewMarkup = '';
     if (ui.pendingWireStart) {
@@ -245,7 +235,8 @@ export class CadCanvas {
         ${renderEnclosureSVG(project, ui)}
         <g id="devices-layer">${devicesMarkup}</g>
         <g id="busbars-layer">${busbarsMarkup}</g>
-        <g id="wires-layer">${wiresMarkup}</g>
+        <g id="wires-layer"${wiresPointerAttr}>${wiresMarkup}</g>
+        <g id="terminals-layer">${terminalsMarkup}</g>
         ${plastronMarkup}
         <g id="annotations-layer">${notesMarkup}</g>
         <g id="ghost-layer"></g>
@@ -389,8 +380,16 @@ export class CadCanvas {
         const deviceId = termEl.dataset.deviceId;
         const terminalId = termEl.dataset.terminalId;
         const poleType = termEl.dataset.poleType;
+        const dev = store.state.project.devices.find(d => d.id === deviceId);
+        const term = dev?.terminals?.find(t => t.id === terminalId);
+        const maxWires = getTerminalMaxWires(dev, term);
+        const used = getTerminalWireCount(store.state.project, deviceId, terminalId);
 
         if (!ui.pendingWireStart) {
+          if (maxWires && used >= maxWires) {
+            store.setStatusNotice(`Клемма ${dev?.designation || ''}:${term?.label || terminalId} уже заполнена (${used}/${maxWires} пров.)`, 'warn');
+            return;
+          }
           if (store.state.settings?.autoInferNet !== false) {
             const autoNet = inferNetFromPole(poleType, ui.wireDefaults.net);
             store.setWireDefault({ net: autoNet });
@@ -399,9 +398,13 @@ export class CadCanvas {
         } else {
           if (ui.pendingWireStart.deviceId === deviceId && ui.pendingWireStart.terminalId === terminalId) {
             store.setUI({ pendingWireStart: null });
+          } else if (maxWires && used >= maxWires) {
+            store.setStatusNotice(`Клемма ${dev?.designation || ''}:${term?.label || terminalId} уже заполнена (${used}/${maxWires} пров.)`, 'warn');
           } else {
-            store.addWire(ui.pendingWireStart.deviceId, ui.pendingWireStart.terminalId, deviceId, terminalId);
-            store.setUI({ pendingWireStart: null });
+            const created = store.addWire(ui.pendingWireStart.deviceId, ui.pendingWireStart.terminalId, deviceId, terminalId);
+            if (created) {
+              store.setUI({ pendingWireStart: null });
+            }
           }
         }
         return;
